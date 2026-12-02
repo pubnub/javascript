@@ -4329,6 +4329,15 @@
 	 * @internal
 	 */
 	const NON_RETRIABLE_STATUS_CODES = [404, 409];
+	/**
+	 * Presence heartbeat request path.
+	 *
+	 * Matched strictly so `here now` for a channel named `heartbeat` or `get presence state` for a `heartbeat` user ID stay
+	 * in {@link Endpoint.Presence}. The channel segment can be empty or `,` when only channel groups are used.
+	 *
+	 * @internal
+	 */
+	const HEARTBEAT_PATH = /^\/v2\/presence\/sub-key\/[^/]+\/channel\/[^/]*\/heartbeat$/;
 	// --------------------------------------------------------
 	// ------------------------ Types -------------------------
 	// --------------------------------------------------------
@@ -4369,9 +4378,18 @@
 	     * - `set presence state`
 	     * - `here now`
 	     * - `where now`
-	     * - `heartbeat`
+	     * - `leave`
+	     *
+	     * **Note:** `heartbeat` isn't part of this group. Use {@link Endpoint.PresenceHeartbeat} to control its retry.
 	     */
 	    Endpoint["Presence"] = "PresenceEndpoint";
+	    /**
+	     * The endpoint to announce `user_id` presence on channels and channel groups.
+	     *
+	     * This is related to the following functionality:
+	     * - `heartbeat`
+	     */
+	    Endpoint["PresenceHeartbeat"] = "PresenceHeartbeatEndpoint";
 	    /**
 	     * The endpoint to access and manage files in channel-specific storage.
 	     *
@@ -4565,6 +4583,8 @@
 	        endpoint = Endpoint.Subscribe;
 	    else if (req.path.startsWith('/publish/') || req.path.startsWith('/signal/'))
 	        endpoint = Endpoint.MessageSend;
+	    else if (HEARTBEAT_PATH.test(req.path))
+	        endpoint = Endpoint.PresenceHeartbeat;
 	    else if (req.path.startsWith('/v2/presence'))
 	        endpoint = Endpoint.Presence;
 	    else if (req.path.startsWith('/v2/history') || req.path.startsWith('/v3/history'))
@@ -4795,6 +4815,7 @@
 	    var _a, _b, _c, _d;
 	    // Set the default retry policy for subscribing (if new subscribe logic not used).
 	    if (!base.retryConfiguration && base.enableEventEngine) {
+	        // Only `Endpoint.Subscribe` and `Endpoint.PresenceHeartbeat` are retried by default.
 	        base.retryConfiguration = RetryPolicy.ExponentialRetryPolicy({
 	            minimumDelay: 2,
 	            maximumDelay: 150,
@@ -5359,25 +5380,46 @@
 	        if (retryPolicy !== undefined) {
 	            let retryTimeout;
 	            let activeCancellation;
+	            let rejectRetry;
 	            let canceled = false;
+	            let settled = false;
 	            let attempt = 0;
+	            const rejectCancelled = () => {
+	                if (settled)
+	                    return;
+	                settled = true;
+	                if (retryTimeout)
+	                    clearTimeout(retryTimeout);
+	                const error = new Error('Aborted');
+	                error.name = 'AbortError';
+	                rejectRetry === null || rejectRetry === void 0 ? void 0 : rejectRetry(PubNubAPIError.create(error));
+	            };
 	            const cancellation = {
 	                abort: (reason) => {
 	                    canceled = true;
 	                    if (retryTimeout)
 	                        clearTimeout(retryTimeout);
+	                    // Settle before aborting the active attempt so a late success or another retry cannot win.
+	                    rejectCancelled();
 	                    if (activeCancellation)
 	                        activeCancellation.abort(reason);
 	                },
 	            };
 	            const retryableRequest = new Promise((resolve, reject) => {
+	                rejectRetry = reject;
 	                const trySendRequest = () => {
-	                    // Check whether the request already has been canceled and there is no retry should proceed.
-	                    if (canceled)
+	                    // A retry callback can already be queued when cancel runs. Do not send it.
+	                    if (canceled || settled) {
+	                        rejectCancelled();
 	                        return;
+	                    }
 	                    const [attemptPromise, attemptCancellation] = transport.makeSendable(this.request(req));
 	                    activeCancellation = attemptCancellation;
 	                    const responseHandler = (res, error) => {
+	                        if (canceled || settled) {
+	                            rejectCancelled();
+	                            return;
+	                        }
 	                        let delay = -1;
 	                        // Retry ability (error category, HTTP status code, excluded endpoints and attempts count) is entirely
 	                        // decided by the retry policy.
@@ -5388,11 +5430,13 @@
 	                            this.logger.warn('PubNubMiddleware', `HTTP request retry #${attempt} in ${delay}ms.`);
 	                            retryTimeout = setTimeout(() => trySendRequest(), delay);
 	                        }
-	                        else {
-	                            if (res)
-	                                resolve(res);
-	                            else if (error)
-	                                reject(error);
+	                        else if (res) {
+	                            settled = true;
+	                            resolve(res);
+	                        }
+	                        else if (error) {
+	                            settled = true;
+	                            reject(error);
 	                        }
 	                    };
 	                    attemptPromise
@@ -6899,6 +6943,82 @@
 	}
 
 	/**
+	 * Event Engine terminate signal listener module.
+	 *
+	 * @internal
+	 */
+	/**
+	 * @internal
+	 */
+	class Subject {
+	    constructor(sync = false) {
+	        this.sync = sync;
+	        this.listeners = new Set();
+	    }
+	    subscribe(listener) {
+	        this.listeners.add(listener);
+	        return () => {
+	            this.listeners.delete(listener);
+	        };
+	    }
+	    notify(event) {
+	        const wrapper = () => {
+	            this.listeners.forEach((listener) => {
+	                listener(event);
+	            });
+	        };
+	        if (this.sync) {
+	            wrapper();
+	        }
+	        else {
+	            setTimeout(wrapper, 0);
+	        }
+	    }
+	}
+
+	/**
+	 * Event Engine managed effects terminate signal module.
+	 *
+	 * @internal
+	 */
+	class AbortError extends Error {
+	    constructor() {
+	        super('The operation was aborted.');
+	        this.name = 'AbortError';
+	        Object.setPrototypeOf(this, new.target.prototype);
+	    }
+	}
+	/**
+	 * Event Engine stored effect processing cancellation signal.
+	 *
+	 * @internal
+	 */
+	class AbortSignal extends Subject {
+	    /**
+	     * Notify listeners inside `abort()`.
+	     *
+	     * Managed-effect cancellation has to stop an in-flight request, including a retry that is only
+	     * waiting, before the state machine dispatches the next effect.
+	     */
+	    constructor() {
+	        super(true);
+	        this._aborted = false;
+	    }
+	    get aborted() {
+	        return this._aborted;
+	    }
+	    throwIfAborted() {
+	        if (this._aborted) {
+	            throw new AbortError();
+	        }
+	    }
+	    abort() {
+	        this._aborted = true;
+	        this.notify(new AbortError());
+	    }
+	}
+
+	/**
 	 * Subscription manager module.
 	 *
 	 * @internal
@@ -6916,6 +7036,13 @@
 	        this.subscribeCall = subscribeCall;
 	        this.heartbeatCall = heartbeatCall;
 	        this.leaveCall = leaveCall;
+	        /**
+	         * Abort signal for the latest heartbeat request.
+	         *
+	         * Aborting it also cancels a heartbeat retry that is still waiting, so a retry can't announce presence after the
+	         * heartbeat loop stopped or channels were removed.
+	         */
+	        this.heartbeatAbortSignal = null;
 	        /**
 	         * Whether user code in event handlers requested disconnection or not.
 	         *
@@ -7025,12 +7152,15 @@
 	        let { channels, channelGroups } = parameters;
 	        const actualChannelGroups = new Set();
 	        const actualChannels = new Set();
+	        let heartbeatTargetsChanged = false;
 	        channels === null || channels === void 0 ? void 0 : channels.forEach((channel) => {
 	            if (channel in this.channels) {
 	                delete this.channels[channel];
 	                actualChannels.add(channel);
-	                if (channel in this.heartbeatChannels)
+	                if (channel in this.heartbeatChannels) {
 	                    delete this.heartbeatChannels[channel];
+	                    heartbeatTargetsChanged = true;
+	                }
 	            }
 	            if (channel in this.presenceState)
 	                delete this.presenceState[channel];
@@ -7043,8 +7173,10 @@
 	            if (group in this.channelGroups) {
 	                delete this.channelGroups[group];
 	                actualChannelGroups.add(group);
-	                if (group in this.heartbeatChannelGroups)
+	                if (group in this.heartbeatChannelGroups) {
 	                    delete this.heartbeatChannelGroups[group];
+	                    heartbeatTargetsChanged = true;
+	                }
 	            }
 	            if (group in this.presenceState)
 	                delete this.presenceState[group];
@@ -7053,6 +7185,9 @@
 	                actualChannelGroups.add(group);
 	            }
 	        });
+	        // A pending heartbeat (or its retry) still targets removed channels. Cancel it before `leave` is sent.
+	        if (heartbeatTargetsChanged)
+	            this.abortHeartbeat();
 	        // There is no need to unsubscribe to empty list of data sources.
 	        if (actualChannels.size === 0 && actualChannelGroups.size === 0)
 	            return;
@@ -7306,10 +7441,21 @@
 	     * Stop timer which trigger {@link HeartbeatRequest} sending with configured presence intervals.
 	     */
 	    stopHeartbeatTimer() {
+	        this.abortHeartbeat();
 	        if (!this.heartbeatTimer)
 	            return;
 	        clearInterval(this.heartbeatTimer);
 	        this.heartbeatTimer = null;
+	    }
+	    /**
+	     * Cancel the latest heartbeat request, including a retry that is still waiting.
+	     */
+	    abortHeartbeat() {
+	        if (!this.heartbeatAbortSignal)
+	            return;
+	        const abortSignal = this.heartbeatAbortSignal;
+	        this.heartbeatAbortSignal = null;
+	        abortSignal.abort();
 	    }
 	    /**
 	     * Send heartbeat request.
@@ -7320,12 +7466,22 @@
 	        // There is no need to start heartbeat loop if there is no channels and groups to use.
 	        if (heartbeatChannels.length === 0 && heartbeatChannelGroups.length === 0)
 	            return;
+	        // A newer heartbeat replaces a previous one that is still waiting for a retry.
+	        this.abortHeartbeat();
+	        const abortSignal = new AbortSignal();
+	        this.heartbeatAbortSignal = abortSignal;
 	        this.heartbeatCall({
+	            abortSignal,
 	            channels: heartbeatChannels,
 	            channelGroups: heartbeatChannelGroups,
 	            heartbeat: this.configuration.getPresenceTimeout(),
 	            state: this.presenceState,
 	        }, (status) => {
+	            if (this.heartbeatAbortSignal === abortSignal)
+	                this.heartbeatAbortSignal = null;
+	            // Cancellation is requested by the SDK itself (stop, unsubscribe or a newer heartbeat), not a failure.
+	            if (status.category === StatusCategory$1.PNCancelledCategory)
+	                return;
 	            if (status.error && this.configuration.announceFailedHeartbeats)
 	                this.emitStatus(status);
 	            if (status.error && this.configuration.autoNetworkDetection && this.isOnline) {
@@ -8012,40 +8168,6 @@
 	}
 
 	/**
-	 * Event Engine terminate signal listener module.
-	 *
-	 * @internal
-	 */
-	/**
-	 * @internal
-	 */
-	class Subject {
-	    constructor(sync = false) {
-	        this.sync = sync;
-	        this.listeners = new Set();
-	    }
-	    subscribe(listener) {
-	        this.listeners.add(listener);
-	        return () => {
-	            this.listeners.delete(listener);
-	        };
-	    }
-	    notify(event) {
-	        const wrapper = () => {
-	            this.listeners.forEach((listener) => {
-	                listener(event);
-	            });
-	        };
-	        if (this.sync) {
-	            wrapper();
-	        }
-	        else {
-	            setTimeout(wrapper, 0);
-	        }
-	    }
-	}
-
-	/**
 	 * Event Engine Core state module.
 	 *
 	 * @internal
@@ -8308,42 +8430,6 @@
 	    creator.type = type;
 	    creator.cancel = { type: 'CANCEL', payload: type, managed: false };
 	    return creator;
-	}
-
-	/**
-	 * Event Engine managed effects terminate signal module.
-	 *
-	 * @internal
-	 */
-	class AbortError extends Error {
-	    constructor() {
-	        super('The operation was aborted.');
-	        this.name = 'AbortError';
-	        Object.setPrototypeOf(this, new.target.prototype);
-	    }
-	}
-	/**
-	 * Event Engine stored effect processing cancellation signal.
-	 *
-	 * @internal
-	 */
-	class AbortSignal extends Subject {
-	    constructor() {
-	        super(...arguments);
-	        this._aborted = false;
-	    }
-	    get aborted() {
-	        return this._aborted;
-	    }
-	    throwIfAborted() {
-	        if (this._aborted) {
-	            throw new AbortError();
-	        }
-	    }
-	    abort() {
-	        this._aborted = true;
-	        this.notify(new AbortError());
-	    }
 	}
 
 	/**
@@ -18164,7 +18250,7 @@
 	                            messageType: 'object',
 	                            message: Object.assign({}, parameters),
 	                            details: 'Heartbeat with parameters:',
-	                            ignoredKeys: ['crypto', 'timeout', 'keySet', 'getFileUrl'],
+	                            ignoredKeys: ['abortSignal', 'crypto', 'timeout', 'keySet', 'getFileUrl'],
 	                        }));
 	                        return this.heartbeat(parameters, callback);
 	                    }, (parameters, callback) => {
@@ -19787,6 +19873,11 @@
 	                    if (abortUnsubscribe)
 	                        abortUnsubscribe();
 	                    return response;
+	                }, (error) => {
+	                    // Detach on failure and cancellation too, not only on success.
+	                    if (abortUnsubscribe)
+	                        abortUnsubscribe();
+	                    throw error;
 	                });
 	            }
 	        });
