@@ -12,6 +12,16 @@ import StatusCategory from '../constants/categories';
  */
 const NON_RETRIABLE_STATUS_CODES = [404, 409];
 
+/**
+ * Presence heartbeat request path.
+ *
+ * Matched strictly so `here now` for a channel named `heartbeat` or `get presence state` for a `heartbeat` user ID stay
+ * in {@link Endpoint.Presence}. The channel segment can be empty or `,` when only channel groups are used.
+ *
+ * @internal
+ */
+const HEARTBEAT_PATH = /^\/v2\/presence\/sub-key\/[^/]+\/channel\/[^/]*\/heartbeat$/;
+
 // --------------------------------------------------------
 // ------------------------ Types -------------------------
 // --------------------------------------------------------
@@ -55,9 +65,19 @@ export enum Endpoint {
    * - `set presence state`
    * - `here now`
    * - `where now`
-   * - `heartbeat`
+   * - `leave`
+   *
+   * **Note:** `heartbeat` isn't part of this group. Use {@link Endpoint.PresenceHeartbeat} to control its retry.
    */
   Presence = 'PresenceEndpoint',
+
+  /**
+   * The endpoint to announce `user_id` presence on channels and channel groups.
+   *
+   * This is related to the following functionality:
+   * - `heartbeat`
+   */
+  PresenceHeartbeat = 'PresenceHeartbeatEndpoint',
 
   /**
    * The endpoint to access and manage files in channel-specific storage.
@@ -367,6 +387,7 @@ const endpointFromRequest = (req: TransportRequest) => {
 
   if (req.path.startsWith('/v2/subscribe')) endpoint = Endpoint.Subscribe;
   else if (req.path.startsWith('/publish/') || req.path.startsWith('/signal/')) endpoint = Endpoint.MessageSend;
+  else if (HEARTBEAT_PATH.test(req.path)) endpoint = Endpoint.PresenceHeartbeat;
   else if (req.path.startsWith('/v2/presence')) endpoint = Endpoint.Presence;
   else if (req.path.startsWith('/v2/history') || req.path.startsWith('/v3/history')) endpoint = Endpoint.MessageStorage;
   else if (req.path.startsWith('/v1/message-actions/')) endpoint = Endpoint.MessageReactions;

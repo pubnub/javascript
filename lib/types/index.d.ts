@@ -3110,9 +3110,18 @@ declare namespace PubNub {
      * - `set presence state`
      * - `here now`
      * - `where now`
-     * - `heartbeat`
+     * - `leave`
+     *
+     * **Note:** `heartbeat` isn't part of this group. Use {@link Endpoint.PresenceHeartbeat} to control its retry.
      */
     Presence = 'PresenceEndpoint',
+    /**
+     * The endpoint to announce `user_id` presence on channels and channel groups.
+     *
+     * This is related to the following functionality:
+     * - `heartbeat`
+     */
+    PresenceHeartbeat = 'PresenceHeartbeatEndpoint',
     /**
      * The endpoint to access and manage files in channel-specific storage.
      *
