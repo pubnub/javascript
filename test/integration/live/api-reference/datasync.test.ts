@@ -1176,7 +1176,7 @@ describe('api-reference/datasync', () => {
       // snippet.dataSyncProjectionSubscriptions
       const user = pubnub.dataSyncUser('user-alice');
 
-      const base = user.subscription();                        // observes `user-alice`
+      const base = user.subscription(); // observes `user-alice`
       const admin = user.subscription({ projection: 'admin' }); // observes `__admin__user-alice`
       // snippet.end
       /* eslint-enable prettier/prettier */
