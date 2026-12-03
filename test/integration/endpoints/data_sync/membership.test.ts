@@ -678,6 +678,53 @@ describe('DataSync Membership Endpoints', () => {
     assert.strictEqual(scope.isDone(), false, 'no request was sent');
   });
 
+  it("updateMembership — operations keep the caller's order: test guard runs before the replace it protects", async () => {
+    const id = 'membership-18116';
+    const scope = utils
+      .createNock()
+      // Sent exactly as written. The grouped fields would have put `replace` before `test`.
+      .patch(`${MEMBERSHIPS}/${id}`, [
+        { op: 'test', path: '/payload/count', value: 5 },
+        { op: 'replace', path: '/payload/count', value: 6 },
+      ])
+      .matchHeader('content-type', JSON_PATCH_MEDIA_TYPE)
+      .query(common)
+      .reply(200, { data: membershipObject({ id, payload: { count: 6 } }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.updateMembership({
+      id,
+      operations: [
+        { op: 'test', path: '/payload/count', value: 5 },
+        { op: 'replace', path: '/payload/count', value: 6 },
+      ],
+    });
+
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual((res.data.payload as Record<string, unknown>).count, 6);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('updateMembership — rejects operations combined with grouped fields, sending no request', async () => {
+    const scope = utils.createNock().patch(`${MEMBERSHIPS}/membership-18116`).reply(200, {}, JSON_HEADERS);
+
+    await assert.rejects(
+      () =>
+        pubnub.dataSync.updateMembership({
+          id: 'membership-18116',
+          operations: [{ op: 'remove', path: '/payload/a' }],
+          replace: { '/payload/b': 2 },
+        }),
+      (error: { status: { message: string } }) => {
+        assert.strictEqual(
+          error.status.message,
+          'operations cannot be combined with add, replace, remove, move, copy, or test',
+        );
+        return true;
+      },
+    );
+    assert.strictEqual(scope.isDone(), false, 'no request was sent');
+  });
+
   it('updateMembership — rejects empty add/replace/remove', async () => {
     const scope = utils.createNock().patch(`${MEMBERSHIPS}/placeholder`).reply(200, {}, JSON_HEADERS);
 
@@ -686,7 +733,7 @@ describe('DataSync Membership Endpoints', () => {
       (error: { status: { message: string } }) => {
         assert.strictEqual(
           error.status.message,
-          'At least one of add, replace, remove, move, copy, or test must be provided',
+          'At least one of operations, add, replace, remove, move, copy, or test must be provided',
         );
         return true;
       },

@@ -266,6 +266,53 @@ describe('DataSync User Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
+  it("updateUser — operations keep the caller's order: test guard runs before the replace it protects", async () => {
+    const id = 'user-79435';
+    const scope = utils
+      .createNock()
+      // Sent exactly as written. The grouped fields would have put `replace` before `test`.
+      .patch(`${USERS}/${id}`, [
+        { op: 'test', path: '/payload/count', value: 5 },
+        { op: 'replace', path: '/payload/count', value: 6 },
+      ])
+      .matchHeader('content-type', JSON_PATCH_MEDIA_TYPE)
+      .query(common)
+      .reply(200, { data: userObject({ id, payload: { count: 6 } }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.updateUser({
+      id,
+      operations: [
+        { op: 'test', path: '/payload/count', value: 5 },
+        { op: 'replace', path: '/payload/count', value: 6 },
+      ],
+    });
+
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual((res.data.payload as Record<string, unknown>).count, 6);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('updateUser — rejects operations combined with grouped fields, sending no request', async () => {
+    const scope = utils.createNock().patch(`${USERS}/user-79435`).reply(200, {}, JSON_HEADERS);
+
+    await assert.rejects(
+      () =>
+        pubnub.dataSync.updateUser({
+          id: 'user-79435',
+          operations: [{ op: 'remove', path: '/payload/a' }],
+          replace: { '/payload/b': 2 },
+        }),
+      (error: { status: { message: string } }) => {
+        assert.strictEqual(
+          error.status.message,
+          'operations cannot be combined with add, replace, remove, move, copy, or test',
+        );
+        return true;
+      },
+    );
+    assert.strictEqual(scope.isDone(), false, 'no request was sent');
+  });
+
   it('updateUser — forwards ifMatchesEtag as an If-Match header', async () => {
     const before = userObject({ id: 'user-81905', eTag: 'y2j77p' });
     const scope = utils
@@ -714,7 +761,7 @@ describe('DataSync User Endpoints', () => {
       (error: { status: { message: string } }) => {
         assert.strictEqual(
           error.status.message,
-          'At least one of add, replace, remove, move, copy, or test must be provided',
+          'At least one of operations, add, replace, remove, move, copy, or test must be provided',
         );
         return true;
       },

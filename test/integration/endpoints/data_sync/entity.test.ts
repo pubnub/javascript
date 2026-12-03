@@ -286,6 +286,53 @@ describe('DataSync Entity Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
+  it("updateEntity — operations keep the caller's order: test guard runs before the replace it protects", async () => {
+    const id = 'customer-70652';
+    const scope = utils
+      .createNock()
+      // Sent exactly as written. The grouped fields would have put `replace` before `test`.
+      .patch(`${ENTITIES}/${id}`, [
+        { op: 'test', path: '/payload/count', value: 5 },
+        { op: 'replace', path: '/payload/count', value: 6 },
+      ])
+      .matchHeader('content-type', JSON_PATCH_MEDIA_TYPE)
+      .query(common)
+      .reply(200, { data: entityObject({ id, payload: { count: 6 } }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.updateEntity({
+      id,
+      operations: [
+        { op: 'test', path: '/payload/count', value: 5 },
+        { op: 'replace', path: '/payload/count', value: 6 },
+      ],
+    });
+
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual((res.data.payload as Record<string, unknown>).count, 6);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('updateEntity — rejects operations combined with grouped fields, sending no request', async () => {
+    const scope = utils.createNock().patch(`${ENTITIES}/customer-70652`).reply(200, {}, JSON_HEADERS);
+
+    await assert.rejects(
+      () =>
+        pubnub.dataSync.updateEntity({
+          id: 'customer-70652',
+          operations: [{ op: 'remove', path: '/payload/a' }],
+          replace: { '/payload/b': 2 },
+        }),
+      (error: { status: { message: string } }) => {
+        assert.strictEqual(
+          error.status.message,
+          'operations cannot be combined with add, replace, remove, move, copy, or test',
+        );
+        return true;
+      },
+    );
+    assert.strictEqual(scope.isDone(), false, 'no request was sent');
+  });
+
   it('updateEntity — forwards ifMatchesEtag as an If-Match header', async () => {
     const before = entityObject({ id: 'customer-16321', eTag: 'y26tel' });
     const scope = utils
@@ -769,6 +816,68 @@ describe('DataSync Entity Endpoints', () => {
     assert.strictEqual(scope.isDone(), false, 'no request was sent');
   });
 
+  it('updateEntity — a failed test guard rejects the whole patch with 409 DS-0302, without retry', async () => {
+    const id = 'customer-70652';
+    const scope = utils
+      .createNock()
+      .patch(`${ENTITIES}/${id}`, [
+        { op: 'test', path: '/payload/creditScore', value: 700 },
+        { op: 'replace', path: '/payload/creditScore', value: 810 },
+      ])
+      .matchHeader('content-type', JSON_PATCH_MEDIA_TYPE)
+      .query(common)
+      .reply(
+        409,
+        { errors: [{ errorCode: 'DS-0302', message: 'Patch test failed' }] },
+        { 'content-type': 'application/json' },
+      );
+
+    await assert.rejects(
+      () =>
+        pubnub.dataSync.updateEntity({
+          id,
+          operations: [
+            { op: 'test', path: '/payload/creditScore', value: 700 },
+            { op: 'replace', path: '/payload/creditScore', value: 810 },
+          ],
+        }),
+      (error: { status: { statusCode: number; errorData?: unknown } }) => {
+        assert.strictEqual(error.status.statusCode, 409, 'failed test surfaced as 409');
+        assert.deepStrictEqual(error.status.errorData, {
+          errors: [{ errorCode: 'DS-0302', message: 'Patch test failed' }],
+        });
+        return true;
+      },
+    );
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('updateEntity — operations may repeat a path, each applied in turn', async () => {
+    const id = 'customer-70653';
+    const scope = utils
+      .createNock()
+      .patch(`${ENTITIES}/${id}`, [
+        { op: 'add', path: '/payload/tags', value: ['a'] },
+        { op: 'remove', path: '/payload/tags' },
+        { op: 'add', path: '/payload/tags', value: ['b'] },
+      ])
+      .matchHeader('content-type', JSON_PATCH_MEDIA_TYPE)
+      .query(common)
+      .reply(200, { data: entityObject({ id, payload: { tags: ['b'] } }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.updateEntity({
+      id,
+      operations: [
+        { op: 'add', path: '/payload/tags', value: ['a'] },
+        { op: 'remove', path: '/payload/tags' },
+        { op: 'add', path: '/payload/tags', value: ['b'] },
+      ],
+    });
+
+    assert.deepStrictEqual((res.data.payload as Record<string, unknown>).tags, ['b']);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
   it('updateEntity — rejects empty add/replace/remove', async () => {
     const scope = utils.createNock().patch(`${ENTITIES}/placeholder`).reply(200, {}, JSON_HEADERS);
 
@@ -777,7 +886,7 @@ describe('DataSync Entity Endpoints', () => {
       (error: { status: { message: string } }) => {
         assert.strictEqual(
           error.status.message,
-          'At least one of add, replace, remove, move, copy, or test must be provided',
+          'At least one of operations, add, replace, remove, move, copy, or test must be provided',
         );
         return true;
       },
