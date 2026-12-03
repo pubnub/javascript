@@ -219,7 +219,38 @@ export type PatchMovePath = {
 };
 
 /**
- * JSON Patch input keyed by JSON Pointer, converted to RFC 6902 operations before sending.
+ * A single JSON Patch operation, supplied in the order it should run.
+ *
+ * Use this in `operations` when the order of the patch matters. Operations are applied one after
+ * another, and the whole patch is rejected if any of them fails.
+ *
+ * - `add`, `replace`: set `path` to `value`.
+ * - `test`: fails the patch unless the value at `path` equals `value`. It only guards operations
+ *   that come after it in the list.
+ * - `remove`: deletes the value at `path`.
+ * - `move`, `copy`: take the value at `from` and place it at `path`.
+ *
+ * `path` and `from` are JSON Pointers (RFC 6901) sent verbatim.
+ *
+ * @example
+ * ```typescript
+ * // Change the count only if it is still 5.
+ * operations: [
+ *   { op: 'test', path: '/payload/count', value: 5 },
+ *   { op: 'replace', path: '/payload/count', value: 6 },
+ * ]
+ * ```
+ */
+export type JsonPatchOperationInput =
+  | { op: 'add' | 'replace' | 'test'; path: string; value: unknown }
+  | { op: 'remove'; path: string }
+  | { op: 'move' | 'copy'; from: string; path: string };
+
+/**
+ * JSON Patch input converted to RFC 6902 operations before sending.
+ *
+ * Grouped fields (`add`, `replace`, `remove`, `move`, `copy`, `test`) are emitted in a fixed order:
+ * add, replace, remove, move, copy, test. Use `operations` instead when the order matters.
  *
  * @internal
  */
@@ -241,6 +272,9 @@ export type JsonPatchInput = {
 
   /** Fields to test (JSON Pointer → expected value). */
   test?: Record<string, unknown>;
+
+  /** Ordered operations, sent exactly as given. Must not be combined with the grouped fields. */
+  operations?: JsonPatchOperationInput[];
 };
 
 /**
@@ -250,18 +284,33 @@ export type JsonPatchInput = {
  * reintroduce dot-notation translation here: splitting on `.` makes stored field names that
  * contain a `.` unaddressable.
  *
- * - Each key in `add` becomes an "add" operation.
- * - Each key in `replace` becomes a "replace" operation.
- * - Each entry in `remove` becomes a "remove" operation.
- * - Each `{ from, path }` pair in `move` becomes a "move" operation.
- * - Each `{ from, path }` pair in `copy` becomes a "copy" operation.
- * - Each key in `test` becomes a "test" operation.
+ * - When `operations` is given, it is mapped in place: order is kept and nothing is merged or
+ *   deduplicated. `value` is only sent for add/replace/test, and `from` only for move/copy.
+ * - Otherwise each key in `add` becomes an "add" operation, then `replace`, `remove` entries,
+ *   `move` pairs, `copy` pairs, and `test` keys, in that fixed order.
  *
  * @internal
  */
 export function toJsonPatchOperations(input: JsonPatchInput): JsonPatchOperation[] {
-  const { add, replace, remove, move, copy, test } = input;
+  const { add, replace, remove, move, copy, test, operations } = input;
   const ops: JsonPatchOperation[] = [];
+
+  if (operations) {
+    for (const operation of operations) {
+      switch (operation.op) {
+        case 'remove':
+          ops.push({ op: 'remove', path: operation.path });
+          break;
+        case 'move':
+        case 'copy':
+          ops.push({ op: operation.op, from: operation.from, path: operation.path });
+          break;
+        default:
+          ops.push({ op: operation.op, path: operation.path, value: operation.value });
+      }
+    }
+    return ops;
+  }
 
   if (add) {
     for (const [path, value] of Object.entries(add)) {
@@ -300,6 +349,52 @@ export function toJsonPatchOperations(input: JsonPatchInput): JsonPatchOperation
   }
 
   return ops;
+}
+
+/**
+ * Validate JSON Patch input before a request is sent.
+ *
+ * Returns the error message for the first problem found, or `undefined` when the input is valid.
+ * Checks that `operations` is not mixed with the grouped fields, that it is not empty, and that
+ * every operation has the fields its `op` needs. The types already require these, so this only
+ * catches JavaScript callers and untyped input.
+ *
+ * @internal
+ */
+export function validateJsonPatchInput(input: JsonPatchInput): string | undefined {
+  const { add, replace, remove, move, copy, test, operations } = input;
+  const hasGrouped =
+    [add, replace, test].some((record) => record !== undefined && Object.keys(record).length > 0) ||
+    [remove, move, copy].some((list) => list !== undefined && list.length > 0);
+  const atLeastOne = 'At least one of operations, add, replace, remove, move, copy, or test must be provided';
+
+  if (operations === undefined) return hasGrouped ? undefined : atLeastOne;
+  if (hasGrouped) return 'operations cannot be combined with add, replace, remove, move, copy, or test';
+  if (operations.length === 0) return atLeastOne;
+
+  for (let index = 0; index < operations.length; index++) {
+    const operation = operations[index] as unknown as Record<string, unknown> | null;
+    const error = (() => {
+      if (typeof operation !== 'object' || operation === null) return 'it must be an object';
+      if (typeof operation.path !== 'string') return 'path must be a string';
+      switch (operation.op) {
+        case 'add':
+        case 'replace':
+        case 'test':
+          return 'value' in operation ? undefined : 'value is required';
+        case 'remove':
+          return undefined;
+        case 'move':
+        case 'copy':
+          return typeof operation.from === 'string' ? undefined : 'from must be a string';
+        default:
+          return 'op must be one of add, replace, remove, move, copy, or test';
+      }
+    })();
+    if (error) return `Patch operation ${index} is invalid: ${error}`;
+  }
+
+  return undefined;
 }
 
 // --------------------------------------------------------
@@ -618,7 +713,8 @@ export type SetEntityParameters = {
  *
  * `entityClass` and `entityClassLevel` are immutable and cannot be patched.
  *
- * At least one of `add`, `replace`, or `remove` must be provided.
+ * At least one of `operations`, `add`, `replace`, `remove`, `move`, `copy`, or `test` must be provided.
+ * `operations` cannot be combined with the grouped fields. Use it when order matters.
  */
 export type UpdateEntityParameters = {
   /** Entity ID. */
@@ -711,6 +807,30 @@ export type UpdateEntityParameters = {
    * ETag for optimistic concurrency control.
    * If provided, the patch only succeeds if the server's ETag matches.
    */
+
+  /**
+   * Ordered JSON Patch operations for this entity, applied one after another in the order given.
+   *
+   * Sent exactly as written: nothing is reordered, merged, or deduplicated. Use this instead of the
+   * grouped fields when the order matters, for example a `test` that must run before a `replace`,
+   * a `remove` followed by an `add` on the same path, or two operations on one path. The whole
+   * patch is rejected if any operation fails.
+   *
+   * Cannot be combined with `add`, `replace`, `remove`, `move`, `copy`, or `test`.
+   *
+   * @example
+   * ```typescript
+   * // Change the count only if it is still 5.
+   * await pubnub.dataSync.updateEntity({
+   *   id,
+   *   operations: [
+   *     { op: 'test', path: '/payload/count', value: 5 },
+   *     { op: 'replace', path: '/payload/count', value: 6 },
+   *   ],
+   * });
+   * ```
+   */
+  operations?: JsonPatchOperationInput[];
   ifMatchesEtag?: string;
 };
 
@@ -1009,7 +1129,8 @@ export type SetRelationshipParameters = {
  *
  * `relationshipClass`, `entityAId`, and `entityBId` are immutable and cannot be patched.
  *
- * At least one of `add`, `replace`, or `remove` must be provided.
+ * At least one of `operations`, `add`, `replace`, `remove`, `move`, `copy`, or `test` must be provided.
+ * `operations` cannot be combined with the grouped fields. Use it when order matters.
  */
 export type UpdateRelationshipParameters = {
   /** Relationship ID. */
@@ -1082,6 +1203,30 @@ export type UpdateRelationshipParameters = {
    * ETag for optimistic concurrency control.
    * If provided, the patch only succeeds if the server's ETag matches.
    */
+
+  /**
+   * Ordered JSON Patch operations for this relationship, applied one after another in the order given.
+   *
+   * Sent exactly as written: nothing is reordered, merged, or deduplicated. Use this instead of the
+   * grouped fields when the order matters, for example a `test` that must run before a `replace`,
+   * a `remove` followed by an `add` on the same path, or two operations on one path. The whole
+   * patch is rejected if any operation fails.
+   *
+   * Cannot be combined with `add`, `replace`, `remove`, `move`, `copy`, or `test`.
+   *
+   * @example
+   * ```typescript
+   * // Change the count only if it is still 5.
+   * await pubnub.dataSync.updateRelationship({
+   *   id,
+   *   operations: [
+   *     { op: 'test', path: '/payload/count', value: 5 },
+   *     { op: 'replace', path: '/payload/count', value: 6 },
+   *   ],
+   * });
+   * ```
+   */
+  operations?: JsonPatchOperationInput[];
   ifMatchesEtag?: string;
 };
 
@@ -1420,7 +1565,8 @@ export type SetUserParameters = {
  *
  * `entityClass` and `entityClassLevel` are immutable and cannot be patched.
  *
- * At least one of `add`, `replace`, or `remove` must be provided.
+ * At least one of `operations`, `add`, `replace`, `remove`, `move`, `copy`, or `test` must be provided.
+ * `operations` cannot be combined with the grouped fields. Use it when order matters.
  */
 export type UpdateUserParameters = {
   /** User ID. */
@@ -1467,6 +1613,30 @@ export type UpdateUserParameters = {
   /**
    * ETag for optimistic concurrency control.
    */
+
+  /**
+   * Ordered JSON Patch operations for this user, applied one after another in the order given.
+   *
+   * Sent exactly as written: nothing is reordered, merged, or deduplicated. Use this instead of the
+   * grouped fields when the order matters, for example a `test` that must run before a `replace`,
+   * a `remove` followed by an `add` on the same path, or two operations on one path. The whole
+   * patch is rejected if any operation fails.
+   *
+   * Cannot be combined with `add`, `replace`, `remove`, `move`, `copy`, or `test`.
+   *
+   * @example
+   * ```typescript
+   * // Change the count only if it is still 5.
+   * await pubnub.dataSync.updateUser({
+   *   id,
+   *   operations: [
+   *     { op: 'test', path: '/payload/count', value: 5 },
+   *     { op: 'replace', path: '/payload/count', value: 6 },
+   *   ],
+   * });
+   * ```
+   */
+  operations?: JsonPatchOperationInput[];
   ifMatchesEtag?: string;
 };
 
@@ -1806,7 +1976,8 @@ export type SetChannelParameters = {
  *
  * `entityClass` and `entityClassLevel` are immutable and cannot be patched.
  *
- * At least one of `add`, `replace`, or `remove` must be provided.
+ * At least one of `operations`, `add`, `replace`, `remove`, `move`, `copy`, or `test` must be provided.
+ * `operations` cannot be combined with the grouped fields. Use it when order matters.
  */
 export type UpdateChannelParameters = {
   /** Channel ID. */
@@ -1853,6 +2024,30 @@ export type UpdateChannelParameters = {
   /**
    * ETag for optimistic concurrency control.
    */
+
+  /**
+   * Ordered JSON Patch operations for this channel, applied one after another in the order given.
+   *
+   * Sent exactly as written: nothing is reordered, merged, or deduplicated. Use this instead of the
+   * grouped fields when the order matters, for example a `test` that must run before a `replace`,
+   * a `remove` followed by an `add` on the same path, or two operations on one path. The whole
+   * patch is rejected if any operation fails.
+   *
+   * Cannot be combined with `add`, `replace`, `remove`, `move`, `copy`, or `test`.
+   *
+   * @example
+   * ```typescript
+   * // Change the count only if it is still 5.
+   * await pubnub.dataSync.updateChannel({
+   *   id,
+   *   operations: [
+   *     { op: 'test', path: '/payload/count', value: 5 },
+   *     { op: 'replace', path: '/payload/count', value: 6 },
+   *   ],
+   * });
+   * ```
+   */
+  operations?: JsonPatchOperationInput[];
   ifMatchesEtag?: string;
 };
 
@@ -2136,7 +2331,8 @@ export type SetMembershipParameters = {
  *
  * `userId` and `channelId` are immutable and cannot be patched.
  *
- * At least one of `add`, `replace`, or `remove` must be provided.
+ * At least one of `operations`, `add`, `replace`, `remove`, `move`, `copy`, or `test` must be provided.
+ * `operations` cannot be combined with the grouped fields. Use it when order matters.
  */
 export type UpdateMembershipParameters = {
   /** Membership ID. */
@@ -2183,6 +2379,30 @@ export type UpdateMembershipParameters = {
   /**
    * ETag for optimistic concurrency control.
    */
+
+  /**
+   * Ordered JSON Patch operations for this membership, applied one after another in the order given.
+   *
+   * Sent exactly as written: nothing is reordered, merged, or deduplicated. Use this instead of the
+   * grouped fields when the order matters, for example a `test` that must run before a `replace`,
+   * a `remove` followed by an `add` on the same path, or two operations on one path. The whole
+   * patch is rejected if any operation fails.
+   *
+   * Cannot be combined with `add`, `replace`, `remove`, `move`, `copy`, or `test`.
+   *
+   * @example
+   * ```typescript
+   * // Change the count only if it is still 5.
+   * await pubnub.dataSync.updateMembership({
+   *   id,
+   *   operations: [
+   *     { op: 'test', path: '/payload/count', value: 5 },
+   *     { op: 'replace', path: '/payload/count', value: 6 },
+   *   ],
+   * });
+   * ```
+   */
+  operations?: JsonPatchOperationInput[];
   ifMatchesEtag?: string;
 };
 

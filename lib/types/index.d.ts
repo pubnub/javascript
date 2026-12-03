@@ -6195,6 +6195,8 @@ declare namespace PubNub {
     /**
      * Update an Entity (partial update via JSON Patch RFC 6902).
      *
+     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+     *
      * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
      * is the name an entity carries in responses and real-time events:
      *
@@ -6224,6 +6226,8 @@ declare namespace PubNub {
     ): void;
     /**
      * Update an Entity (partial update via JSON Patch RFC 6902).
+     *
+     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
      *
      * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
      * is the name an entity carries in responses and real-time events:
@@ -6353,6 +6357,8 @@ declare namespace PubNub {
     /**
      * Update a Relationship (partial update via JSON Patch RFC 6902).
      *
+     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+     *
      * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
      * is the name a relationship carries in responses and real-time events:
      *
@@ -6382,6 +6388,8 @@ declare namespace PubNub {
     ): void;
     /**
      * Update a Relationship (partial update via JSON Patch RFC 6902).
+     *
+     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
      *
      * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
      * is the name a relationship carries in responses and real-time events:
@@ -6503,6 +6511,8 @@ declare namespace PubNub {
     /**
      * Update a User (partial update via JSON Patch RFC 6902).
      *
+     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+     *
      * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
      * is the name a user carries in responses and real-time events:
      *
@@ -6529,6 +6539,8 @@ declare namespace PubNub {
     updateUser(parameters: DataSync.UpdateUserParameters, callback: ResultCallback<DataSync.UpdateUserResponse>): void;
     /**
      * Update a User (partial update via JSON Patch RFC 6902).
+     *
+     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
      *
      * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
      * is the name a user carries in responses and real-time events:
@@ -6653,6 +6665,8 @@ declare namespace PubNub {
     /**
      * Update a Channel (partial update via JSON Patch RFC 6902).
      *
+     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+     *
      * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
      * is the name a channel carries in responses and real-time events:
      *
@@ -6682,6 +6696,8 @@ declare namespace PubNub {
     ): void;
     /**
      * Update a Channel (partial update via JSON Patch RFC 6902).
+     *
+     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
      *
      * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
      * is the name a channel carries in responses and real-time events:
@@ -6815,6 +6831,8 @@ declare namespace PubNub {
     /**
      * Update a Membership (partial update via JSON Patch RFC 6902).
      *
+     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+     *
      * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
      * is the name a membership carries in responses and real-time events:
      *
@@ -6844,6 +6862,8 @@ declare namespace PubNub {
     ): void;
     /**
      * Update a Membership (partial update via JSON Patch RFC 6902).
+     *
+     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
      *
      * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
      * is the name a membership carries in responses and real-time events:
@@ -10834,7 +10854,9 @@ declare namespace PubNub {
       cursor?: string;
       /**
        * Maximum number of items per page.
-       * @default 20
+       *
+       * Omitted values are not sent. The service then applies its own default (20).
+       *
        * @max 100
        */
       limit?: number;
@@ -10925,6 +10947,45 @@ declare namespace PubNub {
       /** JSON Pointer destination path, used verbatim (RFC 6902 `path`). */
       path: string;
     };
+
+    /**
+     * A single JSON Patch operation, supplied in the order it should run.
+     *
+     * Use this in `operations` when the order of the patch matters. Operations are applied one after
+     * another, and the whole patch is rejected if any of them fails.
+     *
+     * - `add`, `replace`: set `path` to `value`.
+     * - `test`: fails the patch unless the value at `path` equals `value`. It only guards operations
+     *   that come after it in the list.
+     * - `remove`: deletes the value at `path`.
+     * - `move`, `copy`: take the value at `from` and place it at `path`.
+     *
+     * `path` and `from` are JSON Pointers (RFC 6901) sent verbatim.
+     *
+     * @example
+     * ```typescript
+     * // Change the count only if it is still 5.
+     * operations: [
+     *   { op: 'test', path: '/payload/count', value: 5 },
+     *   { op: 'replace', path: '/payload/count', value: 6 },
+     * ]
+     * ```
+     */
+    export type JsonPatchOperationInput =
+      | {
+          op: 'add' | 'replace' | 'test';
+          path: string;
+          value: unknown;
+        }
+      | {
+          op: 'remove';
+          path: string;
+        }
+      | {
+          op: 'move' | 'copy';
+          from: string;
+          path: string;
+        };
 
     /**
      * Entity data properties for create requests.
@@ -11212,7 +11273,8 @@ declare namespace PubNub {
      *
      * `entityClass` and `entityClassLevel` are immutable and cannot be patched.
      *
-     * At least one of `add`, `replace`, or `remove` must be provided.
+     * At least one of `operations`, `add`, `replace`, `remove`, `move`, `copy`, or `test` must be provided.
+     * `operations` cannot be combined with the grouped fields. Use it when order matters.
      */
     export type UpdateEntityParameters = {
       /** Entity ID. */
@@ -11298,6 +11360,29 @@ declare namespace PubNub {
        * ETag for optimistic concurrency control.
        * If provided, the patch only succeeds if the server's ETag matches.
        */
+      /**
+       * Ordered JSON Patch operations for this entity, applied one after another in the order given.
+       *
+       * Sent exactly as written: nothing is reordered, merged, or deduplicated. Use this instead of the
+       * grouped fields when the order matters, for example a `test` that must run before a `replace`,
+       * a `remove` followed by an `add` on the same path, or two operations on one path. The whole
+       * patch is rejected if any operation fails.
+       *
+       * Cannot be combined with `add`, `replace`, `remove`, `move`, `copy`, or `test`.
+       *
+       * @example
+       * ```typescript
+       * // Change the count only if it is still 5.
+       * await pubnub.dataSync.updateEntity({
+       *   id,
+       *   operations: [
+       *     { op: 'test', path: '/payload/count', value: 5 },
+       *     { op: 'replace', path: '/payload/count', value: 6 },
+       *   ],
+       * });
+       * ```
+       */
+      operations?: JsonPatchOperationInput[];
       ifMatchesEtag?: string;
     };
 
@@ -11560,7 +11645,8 @@ declare namespace PubNub {
      *
      * `relationshipClass`, `entityAId`, and `entityBId` are immutable and cannot be patched.
      *
-     * At least one of `add`, `replace`, or `remove` must be provided.
+     * At least one of `operations`, `add`, `replace`, `remove`, `move`, `copy`, or `test` must be provided.
+     * `operations` cannot be combined with the grouped fields. Use it when order matters.
      */
     export type UpdateRelationshipParameters = {
       /** Relationship ID. */
@@ -11626,6 +11712,29 @@ declare namespace PubNub {
        * ETag for optimistic concurrency control.
        * If provided, the patch only succeeds if the server's ETag matches.
        */
+      /**
+       * Ordered JSON Patch operations for this relationship, applied one after another in the order given.
+       *
+       * Sent exactly as written: nothing is reordered, merged, or deduplicated. Use this instead of the
+       * grouped fields when the order matters, for example a `test` that must run before a `replace`,
+       * a `remove` followed by an `add` on the same path, or two operations on one path. The whole
+       * patch is rejected if any operation fails.
+       *
+       * Cannot be combined with `add`, `replace`, `remove`, `move`, `copy`, or `test`.
+       *
+       * @example
+       * ```typescript
+       * // Change the count only if it is still 5.
+       * await pubnub.dataSync.updateRelationship({
+       *   id,
+       *   operations: [
+       *     { op: 'test', path: '/payload/count', value: 5 },
+       *     { op: 'replace', path: '/payload/count', value: 6 },
+       *   ],
+       * });
+       * ```
+       */
+      operations?: JsonPatchOperationInput[];
       ifMatchesEtag?: string;
     };
 
@@ -11932,7 +12041,8 @@ declare namespace PubNub {
      *
      * `entityClass` and `entityClassLevel` are immutable and cannot be patched.
      *
-     * At least one of `add`, `replace`, or `remove` must be provided.
+     * At least one of `operations`, `add`, `replace`, `remove`, `move`, `copy`, or `test` must be provided.
+     * `operations` cannot be combined with the grouped fields. Use it when order matters.
      */
     export type UpdateUserParameters = {
       /** User ID. */
@@ -11972,6 +12082,29 @@ declare namespace PubNub {
       /**
        * ETag for optimistic concurrency control.
        */
+      /**
+       * Ordered JSON Patch operations for this user, applied one after another in the order given.
+       *
+       * Sent exactly as written: nothing is reordered, merged, or deduplicated. Use this instead of the
+       * grouped fields when the order matters, for example a `test` that must run before a `replace`,
+       * a `remove` followed by an `add` on the same path, or two operations on one path. The whole
+       * patch is rejected if any operation fails.
+       *
+       * Cannot be combined with `add`, `replace`, `remove`, `move`, `copy`, or `test`.
+       *
+       * @example
+       * ```typescript
+       * // Change the count only if it is still 5.
+       * await pubnub.dataSync.updateUser({
+       *   id,
+       *   operations: [
+       *     { op: 'test', path: '/payload/count', value: 5 },
+       *     { op: 'replace', path: '/payload/count', value: 6 },
+       *   ],
+       * });
+       * ```
+       */
+      operations?: JsonPatchOperationInput[];
       ifMatchesEtag?: string;
     };
 
@@ -12279,7 +12412,8 @@ declare namespace PubNub {
      *
      * `entityClass` and `entityClassLevel` are immutable and cannot be patched.
      *
-     * At least one of `add`, `replace`, or `remove` must be provided.
+     * At least one of `operations`, `add`, `replace`, `remove`, `move`, `copy`, or `test` must be provided.
+     * `operations` cannot be combined with the grouped fields. Use it when order matters.
      */
     export type UpdateChannelParameters = {
       /** Channel ID. */
@@ -12319,6 +12453,29 @@ declare namespace PubNub {
       /**
        * ETag for optimistic concurrency control.
        */
+      /**
+       * Ordered JSON Patch operations for this channel, applied one after another in the order given.
+       *
+       * Sent exactly as written: nothing is reordered, merged, or deduplicated. Use this instead of the
+       * grouped fields when the order matters, for example a `test` that must run before a `replace`,
+       * a `remove` followed by an `add` on the same path, or two operations on one path. The whole
+       * patch is rejected if any operation fails.
+       *
+       * Cannot be combined with `add`, `replace`, `remove`, `move`, `copy`, or `test`.
+       *
+       * @example
+       * ```typescript
+       * // Change the count only if it is still 5.
+       * await pubnub.dataSync.updateChannel({
+       *   id,
+       *   operations: [
+       *     { op: 'test', path: '/payload/count', value: 5 },
+       *     { op: 'replace', path: '/payload/count', value: 6 },
+       *   ],
+       * });
+       * ```
+       */
+      operations?: JsonPatchOperationInput[];
       ifMatchesEtag?: string;
     };
 
@@ -12569,7 +12726,8 @@ declare namespace PubNub {
      *
      * `userId` and `channelId` are immutable and cannot be patched.
      *
-     * At least one of `add`, `replace`, or `remove` must be provided.
+     * At least one of `operations`, `add`, `replace`, `remove`, `move`, `copy`, or `test` must be provided.
+     * `operations` cannot be combined with the grouped fields. Use it when order matters.
      */
     export type UpdateMembershipParameters = {
       /** Membership ID. */
@@ -12609,6 +12767,29 @@ declare namespace PubNub {
       /**
        * ETag for optimistic concurrency control.
        */
+      /**
+       * Ordered JSON Patch operations for this membership, applied one after another in the order given.
+       *
+       * Sent exactly as written: nothing is reordered, merged, or deduplicated. Use this instead of the
+       * grouped fields when the order matters, for example a `test` that must run before a `replace`,
+       * a `remove` followed by an `add` on the same path, or two operations on one path. The whole
+       * patch is rejected if any operation fails.
+       *
+       * Cannot be combined with `add`, `replace`, `remove`, `move`, `copy`, or `test`.
+       *
+       * @example
+       * ```typescript
+       * // Change the count only if it is still 5.
+       * await pubnub.dataSync.updateMembership({
+       *   id,
+       *   operations: [
+       *     { op: 'test', path: '/payload/count', value: 5 },
+       *     { op: 'replace', path: '/payload/count', value: 6 },
+       *   ],
+       * });
+       * ```
+       */
+      operations?: JsonPatchOperationInput[];
       ifMatchesEtag?: string;
     };
 

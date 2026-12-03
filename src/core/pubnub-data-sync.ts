@@ -302,6 +302,8 @@ export default class PubNubDataSync {
   /**
    * Update an Entity (partial update via JSON Patch RFC 6902).
    *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+   *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name an entity carries in responses and real-time events:
    *
@@ -333,6 +335,8 @@ export default class PubNubDataSync {
   /**
    * Update an Entity (partial update via JSON Patch RFC 6902).
    *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+   *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name an entity carries in responses and real-time events:
    *
@@ -361,6 +365,8 @@ export default class PubNubDataSync {
 
   /**
    * Update an Entity (partial update via JSON Patch RFC 6902).
+   *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
    *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name an entity carries in responses and real-time events:
@@ -674,6 +680,8 @@ export default class PubNubDataSync {
   /**
    * Update a Relationship (partial update via JSON Patch RFC 6902).
    *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+   *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name a relationship carries in responses and real-time events:
    *
@@ -705,6 +713,8 @@ export default class PubNubDataSync {
   /**
    * Update a Relationship (partial update via JSON Patch RFC 6902).
    *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+   *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name a relationship carries in responses and real-time events:
    *
@@ -735,6 +745,8 @@ export default class PubNubDataSync {
 
   /**
    * Update a Relationship (partial update via JSON Patch RFC 6902).
+   *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
    *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name a relationship carries in responses and real-time events:
@@ -1041,6 +1053,8 @@ export default class PubNubDataSync {
   /**
    * Update a User (partial update via JSON Patch RFC 6902).
    *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+   *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name a user carries in responses and real-time events:
    *
@@ -1072,6 +1086,8 @@ export default class PubNubDataSync {
   /**
    * Update a User (partial update via JSON Patch RFC 6902).
    *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+   *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name a user carries in responses and real-time events:
    *
@@ -1100,6 +1116,8 @@ export default class PubNubDataSync {
 
   /**
    * Update a User (partial update via JSON Patch RFC 6902).
+   *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
    *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name a user carries in responses and real-time events:
@@ -1413,6 +1431,8 @@ export default class PubNubDataSync {
   /**
    * Update a Channel (partial update via JSON Patch RFC 6902).
    *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+   *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name a channel carries in responses and real-time events:
    *
@@ -1444,6 +1464,8 @@ export default class PubNubDataSync {
   /**
    * Update a Channel (partial update via JSON Patch RFC 6902).
    *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+   *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name a channel carries in responses and real-time events:
    *
@@ -1472,6 +1494,8 @@ export default class PubNubDataSync {
 
   /**
    * Update a Channel (partial update via JSON Patch RFC 6902).
+   *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
    *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name a channel carries in responses and real-time events:
@@ -1787,6 +1811,8 @@ export default class PubNubDataSync {
   /**
    * Update a Membership (partial update via JSON Patch RFC 6902).
    *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+   *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name a membership carries in responses and real-time events:
    *
@@ -1818,6 +1844,8 @@ export default class PubNubDataSync {
   /**
    * Update a Membership (partial update via JSON Patch RFC 6902).
    *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+   *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name a membership carries in responses and real-time events:
    *
@@ -1848,6 +1876,8 @@ export default class PubNubDataSync {
 
   /**
    * Update a Membership (partial update via JSON Patch RFC 6902).
+   *
+   * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
    *
    * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
    * is the name a membership carries in responses and real-time events:
