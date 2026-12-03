@@ -883,7 +883,7 @@ describe('DataSync Relationship Endpoints', () => {
     assert.strictEqual(scope.isDone(), false, 'no request was sent');
   });
 
-  it("updateRelationship — operations keep the caller's order: test guard runs before the replace it protects", async () => {
+  it("updateRelationship - keep the caller's order: test guard runs before the replace it protects", async () => {
     const id = 'requested-by-40771';
     const scope = utils
       .createNock()

@@ -678,7 +678,7 @@ describe('DataSync Membership Endpoints', () => {
     assert.strictEqual(scope.isDone(), false, 'no request was sent');
   });
 
-  it("updateMembership — operations keep the caller's order: test guard runs before the replace it protects", async () => {
+  it("updateMembership - keep the caller's order: test guard runs before the replace it protects", async () => {
     const id = 'membership-18116';
     const scope = utils
       .createNock()
