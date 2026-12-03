@@ -4934,7 +4934,7 @@
 	            return base.PubNubFile;
 	        },
 	        get version() {
-	            return '14.0.1';
+	            return '14.1.0';
 	        },
 	        getVersion() {
 	            return this.version;
