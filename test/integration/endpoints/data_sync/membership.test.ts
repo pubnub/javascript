@@ -29,6 +29,7 @@ import {
   membershipsOfChannel,
   membershipsOfUser,
   relationshipNotFoundError,
+  preconditionFailedError,
 } from './fixtures';
 
 /** Content type the service uses for the membership resource, on both requests and responses. */
@@ -215,7 +216,7 @@ describe('DataSync Membership Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('setMembership — PUT full replace; id in the path, both endpoints still in the body', async () => {
+  it('setMembership — PUT replace asserting participants; id in the path, both endpoints in the body', async () => {
     const id = 'membership-97095';
     const userId = 'user-20356';
     const channelId = 'JSchannel-66763';
@@ -231,8 +232,8 @@ describe('DataSync Membership Endpoints', () => {
     });
     const scope = utils
       .createNock()
-      // Unlike entity/user, `setMembership` repeats `userId`/`channelId` in the body: the server
-      // requires `relationshipClassVersion` on a full replace too.
+      // Supplied `userId`/`channelId` travel as identity assertions; no `relationshipClass` is ever
+      // sent (memberships are always Global Membership). `relationshipClassVersion` is required.
       .put(`${MEMBERSHIPS}/${id}`, {
         data: { userId, channelId, relationshipClassVersion: CLASS_VERSION, status: 'inactive', payload },
       })
@@ -252,6 +253,90 @@ describe('DataSync Membership Endpoints', () => {
     assert.strictEqual(res.data.userId, userId);
     assert.strictEqual(res.data.channelId, channelId);
     assert.deepStrictEqual(res.data.payload, payload);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setMembership — upsert creates at the path id and 201 is surfaced', async () => {
+    const id = 'membership-97096';
+    const userId = 'user-20357';
+    const channelId = 'JSchannel-66764';
+    const created = membershipObject({ id, userId, channelId });
+    const scope = utils
+      .createNock()
+      .put(`${MEMBERSHIPS}/${id}`, {
+        data: { userId, channelId, relationshipClassVersion: CLASS_VERSION, status: 'active' },
+      })
+      .matchHeader('content-type', MEMBERSHIP_MEDIA_TYPE)
+      .query(common)
+      .reply(201, { data: created }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setMembership({
+      id,
+      userId,
+      channelId,
+      data: { classVersion: CLASS_VERSION, status: 'active' },
+    });
+
+    assert.strictEqual(res.status, 201, 'creation replies 201');
+    assert.strictEqual(res.data.relationshipClass, 'Membership', 'service-assigned class surfaced');
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setMembership — mutable-only replace: participants may be omitted and are left out of the body', async () => {
+    const id = 'membership-18116';
+    const payload = membershipPayload({ role: 'admin' });
+    const scope = utils
+      .createNock()
+      // Exact body match: no `userId`, `channelId` or `relationshipClass` keys at all.
+      .put(`${MEMBERSHIPS}/${id}`, { data: { relationshipClassVersion: CLASS_VERSION, payload } })
+      .query(common)
+      .reply(200, { data: membershipObject({ id, payload }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setMembership({ id, data: { classVersion: CLASS_VERSION, payload } });
+
+    assert.strictEqual(res.status, 200, 'replacement replies 200');
+    assert.deepStrictEqual(res.data.payload, payload);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setMembership — forwards ifNoneMatch as an If-None-Match header (create-only)', async () => {
+    const id = 'membership-97097';
+    const scope = utils
+      .createNock()
+      .put(`${MEMBERSHIPS}/${id}`)
+      .matchHeader('if-none-match', '*')
+      .query(common)
+      .reply(201, { data: membershipObject({ id }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setMembership({
+      id,
+      ifNoneMatch: '*',
+      userId: 'user-97219',
+      channelId: 'JSchannel-46429',
+      data: { classVersion: CLASS_VERSION },
+    });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setMembership — If-None-Match on a live record rejects with the 412 DS-0300 service error', async () => {
+    const id = 'membership-18116';
+    const scope = utils
+      .createNock()
+      .put(`${MEMBERSHIPS}/${id}`)
+      .matchHeader('if-none-match', '*')
+      .query(common)
+      .reply(412, preconditionFailedError, { 'content-type': 'application/json' });
+
+    await assert.rejects(
+      () => pubnub.dataSync.setMembership({ id, ifNoneMatch: '*', data: { classVersion: CLASS_VERSION } }),
+      (error: { status: { statusCode: number; errorData?: unknown } }) => {
+        assert.strictEqual(error.status.statusCode, 412, 'precondition failure surfaced without retry');
+        assert.deepStrictEqual(error.status.errorData, preconditionFailedError);
+        return true;
+      },
+    );
     assert.strictEqual(scope.isDone(), true);
   });
 
@@ -547,19 +632,13 @@ describe('DataSync Membership Endpoints', () => {
     assert.strictEqual(scope.isDone(), false, 'no request was sent');
   });
 
-  it('setMembership — rejects missing channelId', async () => {
-    const scope = utils.createNock().put(`${MEMBERSHIPS}/membership-18116`).reply(200, {}, JSON_HEADERS);
+  it('setMembership — rejects empty id', async () => {
+    const scope = utils.createNock().put(`${MEMBERSHIPS}/`).reply(200, {}, JSON_HEADERS);
 
     await assert.rejects(
-      () =>
-        // @ts-expect-error — intentional omission of channelId to exercise validation.
-        pubnub.dataSync.setMembership({
-          id: 'membership-18116',
-          userId: 'user-97219',
-          data: { classVersion: CLASS_VERSION, payload: {} },
-        }),
+      () => pubnub.dataSync.setMembership({ id: '', data: { classVersion: CLASS_VERSION, payload: {} } }),
       (error: { status: { message: string } }) => {
-        assert.strictEqual(error.status.message, 'Channel id cannot be empty');
+        assert.strictEqual(error.status.message, 'Membership id cannot be empty');
         return true;
       },
     );

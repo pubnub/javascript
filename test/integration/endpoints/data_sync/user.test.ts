@@ -18,6 +18,7 @@ import PubNub from '../../../../src/node/index';
 import utils from '../../../utils';
 import {
   CLASS_VERSION,
+  CREATION_TTL_SEC,
   USER_CURSOR_PAGE_2,
   USER_CURSOR_PAGE_3,
   accessDeniedError,
@@ -28,6 +29,7 @@ import {
   userObject,
   userPayload,
   userSortedDescRows,
+  preconditionFailedError,
 } from './fixtures';
 
 /** Content type the service uses for the user resource, on both requests and responses. */
@@ -135,6 +137,36 @@ describe('DataSync User Endpoints', () => {
       classLevel: 'SubKey',
       data: { classVersion: CLASS_VERSION, payload: userPayload() },
     });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('createUser — sends ttl as `entityTtlSec` and surfaces the resulting expiresAt', async () => {
+    const id = 'user-40031';
+    const created = userObject({ id, createdAt: '2026-09-07T07:00:00.000000Z', expiresAt: '2026-09-08T07:00:00Z' });
+    const scope = utils
+      .createNock()
+      // The TTL override travels as `entityTtlSec`; the service reports only the derived `expiresAt`.
+      .post(USERS, { data: { id, entityClassVersion: CLASS_VERSION, entityTtlSec: CREATION_TTL_SEC } })
+      .query(common)
+      .reply(201, { data: created }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.createUser({ id, ttl: CREATION_TTL_SEC, data: { classVersion: CLASS_VERSION } });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(res.data.expiresAt, created.expiresAt, 'expiresAt = createdAt + ttl');
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('createUser — sends ttl 0 as `entityTtlSec: 0` (falsy value not dropped)', async () => {
+    const id = 'user-40032';
+    const scope = utils
+      .createNock()
+      .post(USERS, { data: { id, entityClassVersion: CLASS_VERSION, entityTtlSec: 0 } })
+      .query(common)
+      .reply(201, { data: userObject({ id }) }, JSON_HEADERS);
+
+    await pubnub.dataSync.createUser({ id, ttl: 0, data: { classVersion: CLASS_VERSION } });
 
     assert.strictEqual(scope.isDone(), true);
   });
@@ -252,7 +284,7 @@ describe('DataSync User Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('setUser — PUT full replace; id in the path, entityClass never in the body', async () => {
+  it('setUser — PUT replace; id in the path, no creation identity in the body when omitted', async () => {
     const id = 'user-79435';
     const payload = { firstName: 'Bianca', lastName: 'Rao', email: 'bianca.rao@acme.test', department: 'Sales' };
     const replaced = userObject({
@@ -264,7 +296,8 @@ describe('DataSync User Endpoints', () => {
     });
     const scope = utils
       .createNock()
-      // `entityClass` is immutable, so a full replace carries only classVersion / status / payload.
+      // No `class` / `classLevel` / `ttl` given: the body carries only classVersion / status / payload,
+      // so a replace makes no identity assertion (exact body match proves the keys are absent).
       .put(`${USERS}/${id}`, { data: { entityClassVersion: CLASS_VERSION, status: 'inactive', payload } })
       .matchHeader('content-type', USER_MEDIA_TYPE)
       .query(common)
@@ -275,9 +308,129 @@ describe('DataSync User Endpoints', () => {
       data: { classVersion: CLASS_VERSION, status: 'inactive', payload },
     });
 
+    assert.strictEqual(res.status, 200, 'replacement replies 200');
     assert.strictEqual(res.data.id, id);
     assert.strictEqual(res.data.status, 'inactive');
     assert.deepStrictEqual(res.data.payload, payload);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setUser — upsert creates with a subclass: class / classLevel / ttl go on the wire and 201 is surfaced', async () => {
+    const id = 'user-40022';
+    const created = userObject({ id, entityClass: 'Employee', entityClassLevel: 'SubKey' });
+    const scope = utils
+      .createNock()
+      // Same wire names as POST: `entityClass`, `entityClassLevel`; `ttl` travels as `entityTtlSec`.
+      .put(`${USERS}/${id}`, {
+        data: {
+          entityClass: 'Employee',
+          entityClassVersion: CLASS_VERSION,
+          entityClassLevel: 'SubKey',
+          entityTtlSec: CREATION_TTL_SEC,
+          payload: userPayload(),
+        },
+      })
+      .matchHeader('content-type', USER_MEDIA_TYPE)
+      .query(common)
+      .reply(201, { data: created }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setUser({
+      id,
+      class: 'Employee',
+      classLevel: 'SubKey',
+      ttl: CREATION_TTL_SEC,
+      data: { classVersion: CLASS_VERSION, payload: userPayload() },
+    });
+
+    assert.strictEqual(res.status, 201, 'creation replies 201');
+    assert.strictEqual((res.data as unknown as { entityClass: string }).entityClass, 'Employee');
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setUser — upsert without class sends no `entityClass`, so the service creates a Global User', async () => {
+    const id = 'user-40023';
+    const scope = utils
+      .createNock()
+      .put(`${USERS}/${id}`, { data: { entityClassVersion: CLASS_VERSION, payload: userPayload() } })
+      .query(common)
+      .reply(201, { data: userObject({ id }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setUser({ id, data: { classVersion: CLASS_VERSION, payload: userPayload() } });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(
+      (res.data as unknown as { entityClass: string }).entityClass,
+      'User',
+      'service-applied default class surfaced',
+    );
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setUser — sends ttl 0 as `entityTtlSec: 0` (falsy value not dropped)', async () => {
+    const id = 'user-40024';
+    const scope = utils
+      .createNock()
+      .put(`${USERS}/${id}`, { data: { entityClassVersion: CLASS_VERSION, entityTtlSec: 0 } })
+      .query(common)
+      .reply(201, { data: userObject({ id }) }, JSON_HEADERS);
+
+    await pubnub.dataSync.setUser({ id, ttl: 0, data: { classVersion: CLASS_VERSION } });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setUser — forwards ifNoneMatch as an If-None-Match header (create-only)', async () => {
+    const id = 'user-40025';
+    const scope = utils
+      .createNock()
+      .put(`${USERS}/${id}`)
+      .matchHeader('if-none-match', '*')
+      .query(common)
+      .reply(201, { data: userObject({ id }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setUser({ id, ifNoneMatch: '*', data: { classVersion: CLASS_VERSION } });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setUser — If-None-Match on a live record rejects with the 412 DS-0300 service error', async () => {
+    const id = 'user-79435';
+    const scope = utils
+      .createNock()
+      .put(`${USERS}/${id}`)
+      .matchHeader('if-none-match', '*')
+      .query(common)
+      .reply(412, preconditionFailedError, { 'content-type': 'application/json' });
+
+    await assert.rejects(
+      () => pubnub.dataSync.setUser({ id, ifNoneMatch: '*', data: { classVersion: CLASS_VERSION } }),
+      (error: { status: { statusCode: number; errorData?: unknown } }) => {
+        assert.strictEqual(error.status.statusCode, 412, 'precondition failure surfaced without retry');
+        assert.deepStrictEqual(error.status.errorData, preconditionFailedError);
+        return true;
+      },
+    );
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setUser — sends If-Match and If-None-Match together when both are given', async () => {
+    const id = 'user-79435';
+    const scope = utils
+      .createNock()
+      .put(`${USERS}/${id}`)
+      .matchHeader('if-match', 'y2j3ve')
+      .matchHeader('if-none-match', 'y2j9i1')
+      .query(common)
+      .reply(200, { data: userObject({ id }) }, JSON_HEADERS);
+
+    await pubnub.dataSync.setUser({
+      id,
+      ifMatchesEtag: 'y2j3ve',
+      ifNoneMatch: 'y2j9i1',
+      data: { classVersion: CLASS_VERSION },
+    });
+
     assert.strictEqual(scope.isDone(), true);
   });
 
