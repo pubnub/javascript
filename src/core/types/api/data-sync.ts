@@ -80,7 +80,9 @@ type PagedRequestParameters = {
 
   /**
    * Maximum number of items per page.
-   * @default 20
+   *
+   * Omitted values are not sent. The service then applies its own default (20).
+   *
    * @max 100
    */
   limit?: number;
