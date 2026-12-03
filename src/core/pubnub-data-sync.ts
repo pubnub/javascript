@@ -253,7 +253,7 @@ export default class PubNubDataSync {
   // region Set Entity
 
   /**
-   * Set an Entity (full replacement via PUT).
+   * Create or replace an Entity (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    * @param callback - Request completion handler callback.
@@ -264,7 +264,7 @@ export default class PubNubDataSync {
   ): void;
 
   /**
-   * Set an Entity (full replacement via PUT).
+   * Create or replace an Entity (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    *
@@ -273,7 +273,7 @@ export default class PubNubDataSync {
   public async setEntity(parameters: DataSync.SetEntityParameters): Promise<DataSync.SetEntityResponse>;
 
   /**
-   * Set an Entity (full replacement via PUT).
+   * Create or replace an Entity (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    * @param [callback] - Request completion handler callback.
@@ -623,7 +623,7 @@ export default class PubNubDataSync {
   // region Set Relationship
 
   /**
-   * Set a Relationship (full replacement via PUT).
+   * Create or replace a Relationship (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    * @param callback - Request completion handler callback.
@@ -634,7 +634,7 @@ export default class PubNubDataSync {
   ): void;
 
   /**
-   * Set a Relationship (full replacement via PUT).
+   * Create or replace a Relationship (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    *
@@ -645,7 +645,7 @@ export default class PubNubDataSync {
   ): Promise<DataSync.SetRelationshipResponse>;
 
   /**
-   * Set a Relationship (full replacement via PUT).
+   * Create or replace a Relationship (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    * @param [callback] - Request completion handler callback.
@@ -995,7 +995,7 @@ export default class PubNubDataSync {
   // region Set User
 
   /**
-   * Set a User (full replacement via PUT).
+   * Create or replace a User (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    * @param callback - Request completion handler callback.
@@ -1003,7 +1003,7 @@ export default class PubNubDataSync {
   public setUser(parameters: DataSync.SetUserParameters, callback: ResultCallback<DataSync.SetUserResponse>): void;
 
   /**
-   * Set a User (full replacement via PUT).
+   * Create or replace a User (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    *
@@ -1012,7 +1012,7 @@ export default class PubNubDataSync {
   public async setUser(parameters: DataSync.SetUserParameters): Promise<DataSync.SetUserResponse>;
 
   /**
-   * Set a User (full replacement via PUT).
+   * Create or replace a User (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    * @param [callback] - Request completion handler callback.
@@ -1364,7 +1364,7 @@ export default class PubNubDataSync {
   // region Set Channel
 
   /**
-   * Set a Channel (full replacement via PUT).
+   * Create or replace a Channel (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    * @param callback - Request completion handler callback.
@@ -1375,7 +1375,7 @@ export default class PubNubDataSync {
   ): void;
 
   /**
-   * Set a Channel (full replacement via PUT).
+   * Create or replace a Channel (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    *
@@ -1384,7 +1384,7 @@ export default class PubNubDataSync {
   public async setChannel(parameters: DataSync.SetChannelParameters): Promise<DataSync.SetChannelResponse>;
 
   /**
-   * Set a Channel (full replacement via PUT).
+   * Create or replace a Channel (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    * @param [callback] - Request completion handler callback.
@@ -1738,7 +1738,7 @@ export default class PubNubDataSync {
   // region Set Membership
 
   /**
-   * Set a Membership (full replacement via PUT).
+   * Create or replace a Membership (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    * @param callback - Request completion handler callback.
@@ -1749,7 +1749,7 @@ export default class PubNubDataSync {
   ): void;
 
   /**
-   * Set a Membership (full replacement via PUT).
+   * Create or replace a Membership (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    *
@@ -1758,7 +1758,7 @@ export default class PubNubDataSync {
   public async setMembership(parameters: DataSync.SetMembershipParameters): Promise<DataSync.SetMembershipResponse>;
 
   /**
-   * Set a Membership (full replacement via PUT).
+   * Create or replace a Membership (upsert via PUT; HTTP 201 on creation, 200 on replacement).
    *
    * @param parameters - Request configuration parameters.
    * @param [callback] - Request completion handler callback.

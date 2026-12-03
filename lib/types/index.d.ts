@@ -6178,14 +6178,14 @@ declare namespace PubNub {
      */
     getEntities(parameters: DataSync.GetEntitiesParameters): Promise<DataSync.GetEntitiesResponse>;
     /**
-     * Set an Entity (full replacement via PUT).
+     * Create or replace an Entity (upsert via PUT; HTTP 201 on creation, 200 on replacement).
      *
      * @param parameters - Request configuration parameters.
      * @param callback - Request completion handler callback.
      */
     setEntity(parameters: DataSync.SetEntityParameters, callback: ResultCallback<DataSync.SetEntityResponse>): void;
     /**
-     * Set an Entity (full replacement via PUT).
+     * Create or replace an Entity (upsert via PUT; HTTP 201 on creation, 200 on replacement).
      *
      * @param parameters - Request configuration parameters.
      *
@@ -6333,7 +6333,7 @@ declare namespace PubNub {
      */
     getRelationships(parameters: DataSync.GetRelationshipsParameters): Promise<DataSync.GetRelationshipsResponse>;
     /**
-     * Set a Relationship (full replacement via PUT).
+     * Create or replace a Relationship (upsert via PUT; HTTP 201 on creation, 200 on replacement).
      *
      * @param parameters - Request configuration parameters.
      * @param callback - Request completion handler callback.
@@ -6343,7 +6343,7 @@ declare namespace PubNub {
       callback: ResultCallback<DataSync.SetRelationshipResponse>,
     ): void;
     /**
-     * Set a Relationship (full replacement via PUT).
+     * Create or replace a Relationship (upsert via PUT; HTTP 201 on creation, 200 on replacement).
      *
      * @param parameters - Request configuration parameters.
      *
@@ -6486,14 +6486,14 @@ declare namespace PubNub {
      */
     getUsers(parameters?: DataSync.GetUsersParameters): Promise<DataSync.GetUsersResponse>;
     /**
-     * Set a User (full replacement via PUT).
+     * Create or replace a User (upsert via PUT; HTTP 201 on creation, 200 on replacement).
      *
      * @param parameters - Request configuration parameters.
      * @param callback - Request completion handler callback.
      */
     setUser(parameters: DataSync.SetUserParameters, callback: ResultCallback<DataSync.SetUserResponse>): void;
     /**
-     * Set a User (full replacement via PUT).
+     * Create or replace a User (upsert via PUT; HTTP 201 on creation, 200 on replacement).
      *
      * @param parameters - Request configuration parameters.
      *
@@ -6636,14 +6636,14 @@ declare namespace PubNub {
      */
     getChannels(parameters?: DataSync.GetChannelsParameters): Promise<DataSync.GetChannelsResponse>;
     /**
-     * Set a Channel (full replacement via PUT).
+     * Create or replace a Channel (upsert via PUT; HTTP 201 on creation, 200 on replacement).
      *
      * @param parameters - Request configuration parameters.
      * @param callback - Request completion handler callback.
      */
     setChannel(parameters: DataSync.SetChannelParameters, callback: ResultCallback<DataSync.SetChannelResponse>): void;
     /**
-     * Set a Channel (full replacement via PUT).
+     * Create or replace a Channel (upsert via PUT; HTTP 201 on creation, 200 on replacement).
      *
      * @param parameters - Request configuration parameters.
      *
@@ -6795,7 +6795,7 @@ declare namespace PubNub {
      */
     getMemberships(parameters?: DataSync.GetMembershipsParameters): Promise<DataSync.GetMembershipsResponse>;
     /**
-     * Set a Membership (full replacement via PUT).
+     * Create or replace a Membership (upsert via PUT; HTTP 201 on creation, 200 on replacement).
      *
      * @param parameters - Request configuration parameters.
      * @param callback - Request completion handler callback.
@@ -6805,7 +6805,7 @@ declare namespace PubNub {
       callback: ResultCallback<DataSync.SetMembershipResponse>,
     ): void;
     /**
-     * Set a Membership (full replacement via PUT).
+     * Create or replace a Membership (upsert via PUT; HTTP 201 on creation, 200 on replacement).
      *
      * @param parameters - Request configuration parameters.
      *
@@ -10990,11 +10990,10 @@ declare namespace PubNub {
     };
 
     /**
-     * Entity data properties for update (PUT) requests.
+     * Entity data properties for create-or-replace (PUT) requests.
      *
-     * The mutable, versioned payload of an entity. `id` lives at the top level of
-     * {@link SetEntityParameters}. `entityClass` is immutable after creation and therefore
-     * has no place in updates.
+     * The mutable, versioned payload of an entity. `id` and the creation identity (`class`,
+     * `classLevel`, `ttl`) live at the top level of {@link SetEntityParameters}.
      */
     export type SetEntityData = {
       /**
@@ -11029,7 +11028,12 @@ declare namespace PubNub {
       updatedAt: string;
       /** Content fingerprint for optimistic concurrency control. */
       eTag: string;
-      /** Auto-deletion timestamp (ISO 8601). Entities expire at this time. */
+      /**
+       * Auto-deletion timestamp (ISO 8601). The entity is deleted automatically at this time.
+       *
+       * Fixed at creation from the `ttl` override, or from the class TTL when none was given. Later
+       * replacements and patches do not change it.
+       */
       expiresAt: string;
     };
 
@@ -11057,6 +11061,31 @@ declare namespace PubNub {
        * Stored on the entity as `entityClassLevel`. Immutable, so it cannot be patched.
        */
       classLevel?: ClassLevel;
+      /**
+       * Time-to-live override for the new entity, in seconds.
+       *
+       * Sets how long the entity lives before the service deletes it automatically: the stored
+       * `expiresAt` becomes the creation instant plus this many seconds. Omit it to use the TTL
+       * configured on the resolved entity class and version.
+       *
+       * - An integer from `0` to `315569260` seconds (about 10 years, as a fixed duration rather than
+       *   10 calendar years). The service rejects an out-of-range value with HTTP 400 (`DS-0004`).
+       * - `0` expires the entity immediately: the request succeeds, but subsequent reads, updates,
+       *   patches, and deletes treat the entity as not found. It does **not** mean unlimited retention.
+       * - The override may be shorter or longer than the class TTL. It applies to this entity only and
+       *   changes neither the class configuration nor other records.
+       * - Set once, at creation. Later `setEntity` replacements and `updateEntity` patches neither refresh
+       *   nor change the expiration, and the TTL cannot be patched.
+       *
+       * Sent as `entityTtlSec`. Responses report the resulting `expiresAt`, not the TTL itself.
+       *
+       * @example
+       * ```typescript
+       * // Expires one hour after creation.
+       * await pubnub.dataSync.createEntity({ class: 'Session', ttl: 3600, data: { classVersion: 1 } });
+       * ```
+       */
+      ttl?: number;
       /**
        * Mutable, versioned entity data (class version, status, and payload).
        *
@@ -11102,21 +11131,69 @@ declare namespace PubNub {
     };
 
     /**
-     * Set Entity request parameters (full replacement via PUT).
+     * Set Entity request parameters (create or replace via PUT).
      *
-     * `entityClass` is immutable after creation — only `classVersion`, `status`,
-     * and `payload` can be updated.
+     * Creates the entity at `id` when no live record exists (HTTP 201), otherwise replaces the live
+     * one (HTTP 200). Creation requires `class`. On replacement only `classVersion`, `status`, and
+     * `payload` change: a supplied `class` / `classLevel` must match the stored identity, and an
+     * omitted one makes no assertion.
      */
     export type SetEntityParameters = {
       /** Entity ID. */
       id: string;
-      /** Complete, mutable entity data for replacement (excludes immutable `entityClass`). */
+      /**
+       * Entity class to create the entity with.
+       *
+       * Required when the entity does not exist yet. On replacement it is an immutable identity
+       * assertion: a value that differs from the stored `entityClass` is rejected with HTTP 400.
+       */
+      class?: string;
+      /**
+       * Class hierarchy level of `class`, used to disambiguate a class name defined at both levels.
+       *
+       * On replacement it is an immutable identity assertion against the stored `entityClassLevel`.
+       */
+      classLevel?: ClassLevel;
+      /**
+       * Time-to-live override in seconds, applied only when this call creates the entity.
+       *
+       * Sets how long the entity lives before the service deletes it automatically: the stored
+       * `expiresAt` becomes the creation instant plus this many seconds. Omit it to use the TTL
+       * configured on the resolved entity class and version.
+       *
+       * - An integer from `0` to `315569260` seconds (about 10 years, as a fixed duration rather than
+       *   10 calendar years). The service rejects an out-of-range value with HTTP 400 (`DS-0004`).
+       * - `0` expires the entity immediately: the request succeeds, but subsequent reads, updates,
+       *   patches, and deletes treat the entity as not found. It does **not** mean unlimited retention.
+       * - The override may be shorter or longer than the class TTL. It applies to this entity only and
+       *   changes neither the class configuration nor other records.
+       * - Ignored when a live entity already exists at `id`: replacement keeps the stored expiration
+       *   and creation metadata. The range is still validated, so an out-of-range value fails either
+       *   way.
+       *
+       * Sent as `entityTtlSec`. Responses report the resulting `expiresAt`, not the TTL itself.
+       *
+       * @example
+       * ```typescript
+       * // Create-only upsert that expires one hour after creation.
+       * await pubnub.dataSync.setEntity({ id, class: 'Session', ttl: 3600, ifNoneMatch: '*', data: { classVersion: 1 } });
+       * ```
+       */
+      ttl?: number;
+      /** Complete, mutable entity data for creation or replacement. */
       data: SetEntityData;
       /**
        * ETag for optimistic concurrency control.
-       * If provided, the update only succeeds if the server's ETag matches.
+       * If provided, the request is update-only and succeeds only if the server's ETag matches.
        */
       ifMatchesEtag?: string;
+      /**
+       * Value of the `If-None-Match` header.
+       *
+       * `'*'` makes the request create-only: the service returns HTTP 412 when a live entity already
+       * exists at `id`. An ETag (or comma-separated list) fails the request if it matches the live one.
+       */
+      ifNoneMatch?: string;
     };
 
     /**
@@ -11313,11 +11390,11 @@ declare namespace PubNub {
     };
 
     /**
-     * Relationship data properties for update (PUT) requests.
+     * Relationship data properties for create-or-replace (PUT) requests.
      *
-     * The mutable, versioned payload of a relationship. `id`, `entityAId`, and `entityBId` live at the
-     * top level of {@link SetRelationshipParameters}. `relationshipClass` is immutable after creation
-     * and therefore has no place in updates. The server rejects a PUT that omits `classVersion`.
+     * The mutable, versioned payload of a relationship. `id` and the creation identity (`class`,
+     * `entityAId`, `entityBId`) live at the top level of {@link SetRelationshipParameters}. The server
+     * rejects a PUT that omits `classVersion`.
      */
     export type SetRelationshipData = {
       /**
@@ -11356,7 +11433,12 @@ declare namespace PubNub {
       updatedAt: string;
       /** Content fingerprint for optimistic concurrency control. */
       eTag: string;
-      /** Auto-deletion timestamp (ISO 8601). */
+      /**
+       * Auto-deletion timestamp (ISO 8601). The relationship is deleted automatically at this time.
+       *
+       * Inherited from its participants (entity A and entity B) when it is created. There is no relationship TTL
+       * parameter, and later replacements and patches do not change it.
+       */
       expiresAt: string;
     };
 
@@ -11415,22 +11497,51 @@ declare namespace PubNub {
     };
 
     /**
-     * Set Relationship request parameters (full replacement via PUT).
+     * Set Relationship request parameters (create or replace via PUT).
+     *
+     * Creates the relationship at `id` when no live record exists (HTTP 201), otherwise replaces the
+     * live one (HTTP 200). Creation requires `class`, `entityAId`, and `entityBId`. On replacement
+     * only `classVersion`, `status`, and `payload` change: supplied identity fields must match the
+     * stored ones, and omitted ones make no assertion. Matching is by `id`, not by participant pair:
+     * a pair already stored under another ID is rejected with HTTP 409.
      */
     export type SetRelationshipParameters = {
       /** Relationship ID. */
       id: string;
-      /** First entity ID in the relationship. */
-      entityAId: string;
-      /** Second entity ID in the relationship. */
-      entityBId: string;
-      /** Complete, mutable relationship data for replacement (excludes immutable `relationshipClass`). */
+      /**
+       * Relationship class to create the relationship with.
+       *
+       * Required when the relationship does not exist yet. On replacement it is an immutable identity
+       * assertion against the stored `relationshipClass`.
+       */
+      class?: string;
+      /**
+       * First entity ID in the relationship.
+       *
+       * Required on creation; an immutable identity assertion on replacement.
+       */
+      entityAId?: string;
+      /**
+       * Second entity ID in the relationship.
+       *
+       * Required on creation; an immutable identity assertion on replacement.
+       */
+      entityBId?: string;
+      /** Complete, mutable relationship data for creation or replacement. */
       data: SetRelationshipData;
       /**
        * ETag for optimistic concurrency control.
-       * If provided, the update only succeeds if the server's ETag matches.
+       * If provided, the request is update-only and succeeds only if the server's ETag matches.
        */
       ifMatchesEtag?: string;
+      /**
+       * Value of the `If-None-Match` header.
+       *
+       * `'*'` makes the request create-only: the service returns HTTP 412 when a live relationship
+       * already exists at `id`. An ETag (or comma-separated list) fails the request if it matches the
+       * live one.
+       */
+      ifNoneMatch?: string;
     };
 
     /**
@@ -11622,7 +11733,12 @@ declare namespace PubNub {
       updatedAt: string;
       /** Content fingerprint for optimistic concurrency control. */
       eTag: string;
-      /** Auto-deletion timestamp (ISO 8601). Users expire at this time. */
+      /**
+       * Auto-deletion timestamp (ISO 8601). The user is deleted automatically at this time.
+       *
+       * Fixed at creation from the `ttl` override, or from the class TTL when none was given. Later
+       * replacements and patches do not change it.
+       */
       expiresAt: string;
     };
 
@@ -11652,15 +11768,40 @@ declare namespace PubNub {
        * Stored on the user as `entityClassLevel`. Immutable, so it cannot be patched.
        */
       classLevel?: ClassLevel;
+      /**
+       * Time-to-live override for the new user, in seconds.
+       *
+       * Sets how long the user lives before the service deletes it automatically: the stored
+       * `expiresAt` becomes the creation instant plus this many seconds. Omit it to use the TTL
+       * configured on the resolved user class and version.
+       *
+       * - An integer from `0` to `315569260` seconds (about 10 years, as a fixed duration rather than
+       *   10 calendar years). The service rejects an out-of-range value with HTTP 400 (`DS-0004`).
+       * - `0` expires the user immediately: the request succeeds, but subsequent reads, updates,
+       *   patches, and deletes treat the user as not found. It does **not** mean unlimited retention.
+       * - The override may be shorter or longer than the class TTL. It applies to this user only and
+       *   changes neither the class configuration nor other records.
+       * - Set once, at creation. Later `setUser` replacements and `updateUser` patches neither refresh
+       *   nor change the expiration, and the TTL cannot be patched.
+       *
+       * Sent as `entityTtlSec`. Responses report the resulting `expiresAt`, not the TTL itself.
+       *
+       * @example
+       * ```typescript
+       * // Expires one hour after creation.
+       * await pubnub.dataSync.createUser({ ttl: 3600, data: { classVersion: 1 } });
+       * ```
+       */
+      ttl?: number;
       /** Mutable, versioned user data (class version, status, and payload). */
       data: CreateUserData;
     };
 
     /**
-     * User data properties for update (PUT) requests.
+     * User data properties for create-or-replace (PUT) requests.
      *
-     * The mutable, versioned payload of a user. `id` lives at the top level of
-     * {@link SetUserParameters}.
+     * The mutable, versioned payload of a user. `id` and the creation identity (`class`,
+     * `classLevel`, `ttl`) live at the top level of {@link SetUserParameters}.
      */
     export type SetUserData = {
       /**
@@ -11711,18 +11852,68 @@ declare namespace PubNub {
     };
 
     /**
-     * Set User request parameters (full replacement via PUT).
+     * Set User request parameters (create or replace via PUT).
+     *
+     * Creates the user at `id` when no live record exists (HTTP 201), otherwise replaces the live one
+     * (HTTP 200). On replacement only `classVersion`, `status`, and `payload` change: a supplied
+     * `class` / `classLevel` must match the stored identity, and an omitted one makes no assertion.
      */
     export type SetUserParameters = {
       /** User ID. */
       id: string;
-      /** Complete, mutable user data for replacement. */
+      /**
+       * Entity class to create the user with.
+       *
+       * Must be `User` or one of its subclasses. Omit to let the service create a Global `User`. On
+       * replacement it is an immutable identity assertion against the stored `entityClass`.
+       */
+      class?: string;
+      /**
+       * Class hierarchy level of the user's entity class.
+       *
+       * On replacement it is an immutable identity assertion against the stored `entityClassLevel`.
+       */
+      classLevel?: ClassLevel;
+      /**
+       * Time-to-live override in seconds, applied only when this call creates the user.
+       *
+       * Sets how long the user lives before the service deletes it automatically: the stored
+       * `expiresAt` becomes the creation instant plus this many seconds. Omit it to use the TTL
+       * configured on the resolved user class and version.
+       *
+       * - An integer from `0` to `315569260` seconds (about 10 years, as a fixed duration rather than
+       *   10 calendar years). The service rejects an out-of-range value with HTTP 400 (`DS-0004`).
+       * - `0` expires the user immediately: the request succeeds, but subsequent reads, updates,
+       *   patches, and deletes treat the user as not found. It does **not** mean unlimited retention.
+       * - The override may be shorter or longer than the class TTL. It applies to this user only and
+       *   changes neither the class configuration nor other records.
+       * - Ignored when a live user already exists at `id`: replacement keeps the stored expiration
+       *   and creation metadata. The range is still validated, so an out-of-range value fails either
+       *   way.
+       *
+       * Sent as `entityTtlSec`. Responses report the resulting `expiresAt`, not the TTL itself.
+       *
+       * @example
+       * ```typescript
+       * // Create-only upsert that expires one hour after creation.
+       * await pubnub.dataSync.setUser({ id, ttl: 3600, ifNoneMatch: '*', data: { classVersion: 1 } });
+       * ```
+       */
+      ttl?: number;
+      /** Complete, mutable user data for creation or replacement. */
       data: SetUserData;
       /**
        * ETag for optimistic concurrency control.
-       * If provided, the update only succeeds if the server's ETag matches.
+       * If provided, the request is update-only and succeeds only if the server's ETag matches.
        */
       ifMatchesEtag?: string;
+      /**
+       * Value of the `If-None-Match` header.
+       *
+       * `'*'` makes the request create-only: the service returns HTTP 412 when a live user already
+       * exists at `id`. An ETag (or comma-separated list) fails the request if it matches the live one.
+       */
+      ifNoneMatch?: string;
     };
 
     /**
@@ -11870,10 +12061,10 @@ declare namespace PubNub {
     };
 
     /**
-     * Channel data properties for update (PUT) requests.
+     * Channel data properties for create-or-replace (PUT) requests.
      *
-     * The mutable, versioned payload of a channel. `id` lives at the top level of
-     * {@link SetChannelParameters}.
+     * The mutable, versioned payload of a channel. `id` and the creation identity (`class`,
+     * `classLevel`, `ttl`) live at the top level of {@link SetChannelParameters}.
      */
     export type SetChannelData = {
       /**
@@ -11906,7 +12097,12 @@ declare namespace PubNub {
       updatedAt: string;
       /** Content fingerprint for optimistic concurrency control. */
       eTag: string;
-      /** Auto-deletion timestamp (ISO 8601). Channels expire at this time. */
+      /**
+       * Auto-deletion timestamp (ISO 8601). The channel is deleted automatically at this time.
+       *
+       * Fixed at creation from the `ttl` override, or from the class TTL when none was given. Later
+       * replacements and patches do not change it.
+       */
       expiresAt: string;
     };
 
@@ -11938,6 +12134,31 @@ declare namespace PubNub {
        * Stored on the channel as `entityClassLevel`. Immutable, so it cannot be patched.
        */
       classLevel?: ClassLevel;
+      /**
+       * Time-to-live override for the new channel, in seconds.
+       *
+       * Sets how long the channel lives before the service deletes it automatically: the stored
+       * `expiresAt` becomes the creation instant plus this many seconds. Omit it to use the TTL
+       * configured on the resolved channel class and version.
+       *
+       * - An integer from `0` to `315569260` seconds (about 10 years, as a fixed duration rather than
+       *   10 calendar years). The service rejects an out-of-range value with HTTP 400 (`DS-0004`).
+       * - `0` expires the channel immediately: the request succeeds, but subsequent reads, updates,
+       *   patches, and deletes treat the channel as not found. It does **not** mean unlimited retention.
+       * - The override may be shorter or longer than the class TTL. It applies to this channel only and
+       *   changes neither the class configuration nor other records.
+       * - Set once, at creation. Later `setChannel` replacements and `updateChannel` patches neither refresh
+       *   nor change the expiration, and the TTL cannot be patched.
+       *
+       * Sent as `entityTtlSec`. Responses report the resulting `expiresAt`, not the TTL itself.
+       *
+       * @example
+       * ```typescript
+       * // Expires one hour after creation.
+       * await pubnub.dataSync.createChannel({ ttl: 3600, data: { classVersion: 1 } });
+       * ```
+       */
+      ttl?: number;
       /** Mutable, versioned channel data (class version, status, and payload). */
       data: CreateChannelData;
     };
@@ -11978,17 +12199,68 @@ declare namespace PubNub {
     };
 
     /**
-     * Set Channel request parameters (full replacement via PUT).
+     * Set Channel request parameters (create or replace via PUT).
+     *
+     * Creates the channel at `id` when no live record exists (HTTP 201), otherwise replaces the live
+     * one (HTTP 200). On replacement only `classVersion`, `status`, and `payload` change: a supplied
+     * `class` / `classLevel` must match the stored identity, and an omitted one makes no assertion.
      */
     export type SetChannelParameters = {
       /** Channel ID. */
       id: string;
-      /** Complete, mutable channel data for replacement. */
+      /**
+       * Entity class to create the channel with.
+       *
+       * Must be `Channel` or one of its subclasses. Omit to let the service create a Global `Channel`.
+       * On replacement it is an immutable identity assertion against the stored `entityClass`.
+       */
+      class?: string;
+      /**
+       * Class hierarchy level of the channel's entity class.
+       *
+       * On replacement it is an immutable identity assertion against the stored `entityClassLevel`.
+       */
+      classLevel?: ClassLevel;
+      /**
+       * Time-to-live override in seconds, applied only when this call creates the channel.
+       *
+       * Sets how long the channel lives before the service deletes it automatically: the stored
+       * `expiresAt` becomes the creation instant plus this many seconds. Omit it to use the TTL
+       * configured on the resolved channel class and version.
+       *
+       * - An integer from `0` to `315569260` seconds (about 10 years, as a fixed duration rather than
+       *   10 calendar years). The service rejects an out-of-range value with HTTP 400 (`DS-0004`).
+       * - `0` expires the channel immediately: the request succeeds, but subsequent reads, updates,
+       *   patches, and deletes treat the channel as not found. It does **not** mean unlimited retention.
+       * - The override may be shorter or longer than the class TTL. It applies to this channel only and
+       *   changes neither the class configuration nor other records.
+       * - Ignored when a live channel already exists at `id`: replacement keeps the stored expiration
+       *   and creation metadata. The range is still validated, so an out-of-range value fails either
+       *   way.
+       *
+       * Sent as `entityTtlSec`. Responses report the resulting `expiresAt`, not the TTL itself.
+       *
+       * @example
+       * ```typescript
+       * // Create-only upsert that expires one hour after creation.
+       * await pubnub.dataSync.setChannel({ id, ttl: 3600, ifNoneMatch: '*', data: { classVersion: 1 } });
+       * ```
+       */
+      ttl?: number;
+      /** Complete, mutable channel data for creation or replacement. */
       data: SetChannelData;
       /**
        * ETag for optimistic concurrency control.
+       * If provided, the request is update-only and succeeds only if the server's ETag matches.
        */
       ifMatchesEtag?: string;
+      /**
+       * Value of the `If-None-Match` header.
+       *
+       * `'*'` makes the request create-only: the service returns HTTP 412 when a live channel already
+       * exists at `id`. An ETag (or comma-separated list) fails the request if it matches the live one.
+       */
+      ifNoneMatch?: string;
     };
 
     /**
@@ -12138,7 +12410,7 @@ declare namespace PubNub {
     };
 
     /**
-     * Membership data properties for update (PUT) requests.
+     * Membership data properties for create-or-replace (PUT) requests.
      *
      * The mutable, versioned payload of a membership. `id`, `userId`, and `channelId` live at the top
      * level of {@link SetMembershipParameters}. The server rejects a PUT that omits `classVersion`
@@ -12189,7 +12461,12 @@ declare namespace PubNub {
       updatedAt: string;
       /** Content fingerprint for optimistic concurrency control. */
       eTag: string;
-      /** Auto-deletion timestamp (ISO 8601). */
+      /**
+       * Auto-deletion timestamp (ISO 8601). The membership is deleted automatically at this time.
+       *
+       * Inherited from its participants (the user and the channel) when it is created. There is no membership TTL
+       * parameter, and later replacements and patches do not change it.
+       */
       expiresAt: string;
     };
 
@@ -12236,21 +12513,44 @@ declare namespace PubNub {
     };
 
     /**
-     * Set Membership request parameters (full replacement via PUT).
+     * Set Membership request parameters (create or replace via PUT).
+     *
+     * Creates the membership at `id` when no live record exists (HTTP 201), otherwise replaces the
+     * live one (HTTP 200). Creation requires `userId` and `channelId` and always uses the Global
+     * `Membership` class. On replacement only `classVersion`, `status`, and `payload` change: supplied
+     * participant IDs must match the stored ones, and omitted ones make no assertion. Matching is by
+     * `id`, not by participant pair: a pair already stored under another ID is rejected with HTTP 409.
      */
     export type SetMembershipParameters = {
       /** Membership ID. */
       id: string;
-      /** User ID reference. */
-      userId: string;
-      /** Channel ID reference. */
-      channelId: string;
-      /** Complete, mutable membership data for replacement. */
+      /**
+       * User ID reference.
+       *
+       * Required on creation; an immutable identity assertion on replacement.
+       */
+      userId?: string;
+      /**
+       * Channel ID reference.
+       *
+       * Required on creation; an immutable identity assertion on replacement.
+       */
+      channelId?: string;
+      /** Complete, mutable membership data for creation or replacement. */
       data: SetMembershipData;
       /**
        * ETag for optimistic concurrency control.
+       * If provided, the request is update-only and succeeds only if the server's ETag matches.
        */
       ifMatchesEtag?: string;
+      /**
+       * Value of the `If-None-Match` header.
+       *
+       * `'*'` makes the request create-only: the service returns HTTP 412 when a live membership
+       * already exists at `id`. An ETag (or comma-separated list) fails the request if it matches the
+       * live one.
+       */
+      ifNoneMatch?: string;
     };
 
     /**
