@@ -15529,18 +15529,32 @@
 	 * reintroduce dot-notation translation here: splitting on `.` makes stored field names that
 	 * contain a `.` unaddressable.
 	 *
-	 * - Each key in `add` becomes an "add" operation.
-	 * - Each key in `replace` becomes a "replace" operation.
-	 * - Each entry in `remove` becomes a "remove" operation.
-	 * - Each `{ from, path }` pair in `move` becomes a "move" operation.
-	 * - Each `{ from, path }` pair in `copy` becomes a "copy" operation.
-	 * - Each key in `test` becomes a "test" operation.
+	 * - When `operations` is given, it is mapped in place: order is kept and nothing is merged or
+	 *   deduplicated. `value` is only sent for add/replace/test, and `from` only for move/copy.
+	 * - Otherwise each key in `add` becomes an "add" operation, then `replace`, `remove` entries,
+	 *   `move` pairs, `copy` pairs, and `test` keys, in that fixed order.
 	 *
 	 * @internal
 	 */
 	function toJsonPatchOperations(input) {
-	    const { add, replace, remove, move, copy, test } = input;
+	    const { add, replace, remove, move, copy, test, operations } = input;
 	    const ops = [];
+	    if (operations) {
+	        for (const operation of operations) {
+	            switch (operation.op) {
+	                case 'remove':
+	                    ops.push({ op: 'remove', path: operation.path });
+	                    break;
+	                case 'move':
+	                case 'copy':
+	                    ops.push({ op: operation.op, from: operation.from, path: operation.path });
+	                    break;
+	                default:
+	                    ops.push({ op: operation.op, path: operation.path, value: operation.value });
+	            }
+	        }
+	        return ops;
+	    }
 	    if (add) {
 	        for (const [path, value] of Object.entries(add)) {
 	            ops.push({ op: 'add', path, value });
@@ -15573,20 +15587,59 @@
 	    }
 	    return ops;
 	}
+	/**
+	 * Validate JSON Patch input before a request is sent.
+	 *
+	 * Returns the error message for the first problem found, or `undefined` when the input is valid.
+	 * Checks that `operations` is not mixed with the grouped fields, that it is not empty, and that
+	 * every operation has the fields its `op` needs. The types already require these, so this only
+	 * catches JavaScript callers and untyped input.
+	 *
+	 * @internal
+	 */
+	function validateJsonPatchInput(input) {
+	    const { add, replace, remove, move, copy, test, operations } = input;
+	    const hasGrouped = [add, replace, test].some((record) => record !== undefined && Object.keys(record).length > 0) ||
+	        [remove, move, copy].some((list) => list !== undefined && list.length > 0);
+	    const atLeastOne = 'At least one of operations, add, replace, remove, move, copy, or test must be provided';
+	    if (operations === undefined)
+	        return hasGrouped ? undefined : atLeastOne;
+	    if (hasGrouped)
+	        return 'operations cannot be combined with add, replace, remove, move, copy, or test';
+	    if (operations.length === 0)
+	        return atLeastOne;
+	    for (let index = 0; index < operations.length; index++) {
+	        const operation = operations[index];
+	        const error = (() => {
+	            if (typeof operation !== 'object' || operation === null)
+	                return 'it must be an object';
+	            if (typeof operation.path !== 'string')
+	                return 'path must be a string';
+	            switch (operation.op) {
+	                case 'add':
+	                case 'replace':
+	                case 'test':
+	                    return 'value' in operation ? undefined : 'value is required';
+	                case 'remove':
+	                    return undefined;
+	                case 'move':
+	                case 'copy':
+	                    return typeof operation.from === 'string' ? undefined : 'from must be a string';
+	                default:
+	                    return 'op must be one of add, replace, remove, move, copy, or test';
+	            }
+	        })();
+	        if (error)
+	            return `Patch operation ${index} is invalid: ${error}`;
+	    }
+	    return undefined;
+	}
 
 	/**
 	 * Get Users REST API module.
 	 *
 	 * @internal
 	 */
-	// --------------------------------------------------------
-	// ----------------------- Defaults -----------------------
-	// --------------------------------------------------------
-	// region Defaults
-	/**
-	 * Default number of items per page.
-	 */
-	const DEFAULT_LIMIT$4 = 20;
 	// endregion
 	/**
 	 * Get Users request.
@@ -15595,11 +15648,8 @@
 	 */
 	class GetUsersRequest extends AbstractRequest {
 	    constructor(parameters) {
-	        var _a;
 	        super();
 	        this.parameters = parameters;
-	        // Apply defaults.
-	        (_a = parameters.limit) !== null && _a !== void 0 ? _a : (parameters.limit = DEFAULT_LIMIT$4);
 	    }
 	    operation() {
 	        return RequestOperation$1.PNGetDataSyncUsersOperation;
@@ -15618,7 +15668,7 @@
 	    get queryParameters() {
 	        const { class: entityClass, classVersion, classLevel, cursor, limit, filter, filterFast, sort } = this.parameters;
 	        const sorting = serializeDataSyncSort(sort);
-	        return Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (entityClass ? { entity_class: entityClass } : {})), (classVersion !== undefined ? { entity_class_version: `${classVersion}` } : {})), (classLevel ? { entity_class_level: classLevel } : {})), (cursor ? { cursor } : {})), (limit ? { limit: `${limit}` } : {})), (filter ? { filter } : {})), (filterFast ? { filter_fast: filterFast } : {})), (sorting.length ? { sort: sorting } : {}));
+	        return Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (entityClass !== undefined ? { entity_class: entityClass } : {})), (classVersion !== undefined ? { entity_class_version: `${classVersion}` } : {})), (classLevel ? { entity_class_level: classLevel } : {})), (cursor ? { cursor } : {})), (limit !== undefined ? { limit: `${limit}` } : {})), (filter ? { filter } : {})), (filterFast ? { filter_fast: filterFast } : {})), (sorting.length ? { sort: sorting } : {}));
 	    }
 	}
 
@@ -15726,6 +15776,7 @@
 	 * Update User REST API module.
 	 *
 	 * Partial update via JSON Patch (RFC 6902).
+	 * Pass `operations` to send an ordered list exactly as written. The grouped fields keep a fixed order.
 	 * Accepts `add`/`replace`/`test` (JSON Pointer key-value pairs), `remove`
 	 * (JSON Pointer paths), and `move`/`copy` (JSON Pointer `{ from, path }` pairs)
 	 * and converts them to JSON Patch operations. Paths are sent verbatim.
@@ -15757,15 +15808,7 @@
 	    validate() {
 	        if (!this.parameters.id)
 	            return 'User id cannot be empty';
-	        const { add, replace, remove, move, copy, test } = this.parameters;
-	        const hasAdd = add && Object.keys(add).length > 0;
-	        const hasReplace = replace && Object.keys(replace).length > 0;
-	        const hasRemove = remove && remove.length > 0;
-	        const hasMove = move && move.length > 0;
-	        const hasCopy = copy && copy.length > 0;
-	        const hasTest = test && Object.keys(test).length > 0;
-	        if (!hasAdd && !hasReplace && !hasRemove && !hasMove && !hasCopy && !hasTest)
-	            return 'At least one of add, replace, remove, move, copy, or test must be provided';
+	        return validateJsonPatchInput(this.parameters);
 	    }
 	    get headers() {
 	        var _a;
@@ -15779,8 +15822,8 @@
 	        return `/v1/datasync/subkeys/${subscribeKey}/users/${encodeString(id)}`;
 	    }
 	    get body() {
-	        const { add, replace, remove, move, copy, test } = this.parameters;
-	        const jsonPatchOps = toJsonPatchOperations({ add, replace, remove, move, copy, test });
+	        const { add, replace, remove, move, copy, test, operations } = this.parameters;
+	        const jsonPatchOps = toJsonPatchOperations({ add, replace, remove, move, copy, test, operations });
 	        return JSON.stringify(jsonPatchOps);
 	    }
 	}
@@ -15877,14 +15920,6 @@
 	 *
 	 * @internal
 	 */
-	// --------------------------------------------------------
-	// ----------------------- Defaults -----------------------
-	// --------------------------------------------------------
-	// region Defaults
-	/**
-	 * Default number of items per page.
-	 */
-	const DEFAULT_LIMIT$3 = 20;
 	// endregion
 	/**
 	 * Get Channels request.
@@ -15893,11 +15928,8 @@
 	 */
 	class GetChannelsRequest extends AbstractRequest {
 	    constructor(parameters) {
-	        var _a;
 	        super();
 	        this.parameters = parameters;
-	        // Apply defaults.
-	        (_a = parameters.limit) !== null && _a !== void 0 ? _a : (parameters.limit = DEFAULT_LIMIT$3);
 	    }
 	    operation() {
 	        return RequestOperation$1.PNGetDataSyncChannelsOperation;
@@ -15916,7 +15948,7 @@
 	    get queryParameters() {
 	        const { class: entityClass, classVersion, classLevel, cursor, limit, filter, filterFast, sort } = this.parameters;
 	        const sorting = serializeDataSyncSort(sort);
-	        return Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (entityClass ? { entity_class: entityClass } : {})), (classVersion !== undefined ? { entity_class_version: `${classVersion}` } : {})), (classLevel ? { entity_class_level: classLevel } : {})), (cursor ? { cursor } : {})), (limit ? { limit: `${limit}` } : {})), (filter ? { filter } : {})), (filterFast ? { filter_fast: filterFast } : {})), (sorting.length ? { sort: sorting } : {}));
+	        return Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (entityClass !== undefined ? { entity_class: entityClass } : {})), (classVersion !== undefined ? { entity_class_version: `${classVersion}` } : {})), (classLevel ? { entity_class_level: classLevel } : {})), (cursor ? { cursor } : {})), (limit !== undefined ? { limit: `${limit}` } : {})), (filter ? { filter } : {})), (filterFast ? { filter_fast: filterFast } : {})), (sorting.length ? { sort: sorting } : {}));
 	    }
 	}
 
@@ -16024,6 +16056,7 @@
 	 * Update Channel REST API module.
 	 *
 	 * Partial update via JSON Patch (RFC 6902).
+	 * Pass `operations` to send an ordered list exactly as written. The grouped fields keep a fixed order.
 	 * Accepts `add`/`replace`/`test` (JSON Pointer key-value pairs), `remove`
 	 * (JSON Pointer paths), and `move`/`copy` (JSON Pointer from → path pairs),
 	 * converting them to JSON Patch operations. Paths are sent verbatim.
@@ -16055,15 +16088,7 @@
 	    validate() {
 	        if (!this.parameters.id)
 	            return 'Channel id cannot be empty';
-	        const { add, replace, remove, move, copy, test } = this.parameters;
-	        const hasAdd = add && Object.keys(add).length > 0;
-	        const hasReplace = replace && Object.keys(replace).length > 0;
-	        const hasRemove = remove && remove.length > 0;
-	        const hasMove = move && move.length > 0;
-	        const hasCopy = copy && copy.length > 0;
-	        const hasTest = test && Object.keys(test).length > 0;
-	        if (!hasAdd && !hasReplace && !hasRemove && !hasMove && !hasCopy && !hasTest)
-	            return 'At least one of add, replace, remove, move, copy, or test must be provided';
+	        return validateJsonPatchInput(this.parameters);
 	    }
 	    get headers() {
 	        var _a;
@@ -16077,8 +16102,8 @@
 	        return `/v1/datasync/subkeys/${subscribeKey}/channels/${encodeString(id)}`;
 	    }
 	    get body() {
-	        const { add, replace, remove, move, copy, test } = this.parameters;
-	        const jsonPatchOps = toJsonPatchOperations({ add, replace, remove, move, copy, test });
+	        const { add, replace, remove, move, copy, test, operations } = this.parameters;
+	        const jsonPatchOps = toJsonPatchOperations({ add, replace, remove, move, copy, test, operations });
 	        return JSON.stringify(jsonPatchOps);
 	    }
 	}
@@ -16180,14 +16205,6 @@
 	 *
 	 * @internal
 	 */
-	// --------------------------------------------------------
-	// ----------------------- Defaults -----------------------
-	// --------------------------------------------------------
-	// region Defaults
-	/**
-	 * Default number of items per page.
-	 */
-	const DEFAULT_LIMIT$2 = 20;
 	// endregion
 	/**
 	 * Get Memberships request.
@@ -16196,11 +16213,8 @@
 	 */
 	class GetMembershipsRequest extends AbstractRequest {
 	    constructor(parameters) {
-	        var _a;
 	        super();
 	        this.parameters = parameters;
-	        // Apply defaults.
-	        (_a = parameters.limit) !== null && _a !== void 0 ? _a : (parameters.limit = DEFAULT_LIMIT$2);
 	    }
 	    operation() {
 	        return RequestOperation$1.PNGetDataSyncMembershipsOperation;
@@ -16219,7 +16233,7 @@
 	    get queryParameters() {
 	        const { userId, channelId, classVersion, cursor, limit, filter, filterFast, sort } = this.parameters;
 	        const sorting = serializeDataSyncSort(sort);
-	        return Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (userId ? { user_id: userId } : {})), (channelId ? { channel_id: channelId } : {})), (classVersion !== undefined ? { relationship_class_version: `${classVersion}` } : {})), (cursor ? { cursor } : {})), (limit ? { limit: `${limit}` } : {})), (filter ? { filter } : {})), (filterFast ? { filter_fast: filterFast } : {})), (sorting.length ? { sort: sorting } : {}));
+	        return Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (userId !== undefined ? { user_id: userId } : {})), (channelId !== undefined ? { channel_id: channelId } : {})), (classVersion !== undefined ? { relationship_class_version: `${classVersion}` } : {})), (cursor ? { cursor } : {})), (limit !== undefined ? { limit: `${limit}` } : {})), (filter ? { filter } : {})), (filterFast ? { filter_fast: filterFast } : {})), (sorting.length ? { sort: sorting } : {}));
 	    }
 	}
 
@@ -16329,6 +16343,7 @@
 	 * Update Membership REST API module.
 	 *
 	 * Partial update via JSON Patch (RFC 6902).
+	 * Pass `operations` to send an ordered list exactly as written. The grouped fields keep a fixed order.
 	 * Accepts `add`/`replace`/`test` (JSON Pointer key-value pairs), `remove`
 	 * (JSON Pointer paths), and `move`/`copy` (JSON Pointer `{ from, path }` pairs)
 	 * and converts them to JSON Patch operations. Paths are sent verbatim.
@@ -16360,15 +16375,7 @@
 	    validate() {
 	        if (!this.parameters.id)
 	            return 'Membership id cannot be empty';
-	        const { add, replace, remove, move, copy, test } = this.parameters;
-	        const hasAdd = add && Object.keys(add).length > 0;
-	        const hasReplace = replace && Object.keys(replace).length > 0;
-	        const hasRemove = remove && remove.length > 0;
-	        const hasMove = move && move.length > 0;
-	        const hasCopy = copy && copy.length > 0;
-	        const hasTest = test && Object.keys(test).length > 0;
-	        if (!hasAdd && !hasReplace && !hasRemove && !hasMove && !hasCopy && !hasTest)
-	            return 'At least one of add, replace, remove, move, copy, or test must be provided';
+	        return validateJsonPatchInput(this.parameters);
 	    }
 	    get headers() {
 	        var _a;
@@ -16382,8 +16389,8 @@
 	        return `/v1/datasync/subkeys/${subscribeKey}/memberships/${encodeString(id)}`;
 	    }
 	    get body() {
-	        const { add, replace, remove, move, copy, test } = this.parameters;
-	        const jsonPatchOps = toJsonPatchOperations({ add, replace, remove, move, copy, test });
+	        const { add, replace, remove, move, copy, test, operations } = this.parameters;
+	        const jsonPatchOps = toJsonPatchOperations({ add, replace, remove, move, copy, test, operations });
 	        return JSON.stringify(jsonPatchOps);
 	    }
 	}
@@ -16488,14 +16495,6 @@
 	 *
 	 * @internal
 	 */
-	// --------------------------------------------------------
-	// ----------------------- Defaults -----------------------
-	// --------------------------------------------------------
-	// region Defaults
-	/**
-	 * Default number of items per page.
-	 */
-	const DEFAULT_LIMIT$1 = 20;
 	// endregion
 	/**
 	 * Get Relationships request.
@@ -16504,11 +16503,8 @@
 	 */
 	class GetRelationshipsRequest extends AbstractRequest {
 	    constructor(parameters) {
-	        var _a;
 	        super();
 	        this.parameters = parameters;
-	        // Apply defaults.
-	        (_a = parameters.limit) !== null && _a !== void 0 ? _a : (parameters.limit = DEFAULT_LIMIT$1);
 	    }
 	    operation() {
 	        return RequestOperation$1.PNGetDataSyncRelationshipsOperation;
@@ -16531,7 +16527,7 @@
 	    get queryParameters() {
 	        const { class: relationshipClass, classVersion, entityAId, entityBId, cursor, limit, filter, filterFast, sort, } = this.parameters;
 	        const sorting = serializeDataSyncSort(sort);
-	        return Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({ relationship_class: relationshipClass }, (classVersion !== undefined ? { relationship_class_version: `${classVersion}` } : {})), (entityAId ? { entity_a_id: entityAId } : {})), (entityBId ? { entity_b_id: entityBId } : {})), (cursor ? { cursor } : {})), (limit ? { limit: `${limit}` } : {})), (filter ? { filter } : {})), (filterFast ? { filter_fast: filterFast } : {})), (sorting.length ? { sort: sorting } : {}));
+	        return Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({ relationship_class: relationshipClass }, (classVersion !== undefined ? { relationship_class_version: `${classVersion}` } : {})), (entityAId !== undefined ? { entity_a_id: entityAId } : {})), (entityBId !== undefined ? { entity_b_id: entityBId } : {})), (cursor ? { cursor } : {})), (limit !== undefined ? { limit: `${limit}` } : {})), (filter ? { filter } : {})), (filterFast ? { filter_fast: filterFast } : {})), (sorting.length ? { sort: sorting } : {}));
 	    }
 	}
 
@@ -16641,6 +16637,7 @@
 	 * Update Relationship REST API module.
 	 *
 	 * Partial update via JSON Patch (RFC 6902).
+	 * Pass `operations` to send an ordered list exactly as written. The grouped fields keep a fixed order.
 	 * Accepts `add` and `replace` (JSON Pointer key-value pairs), `remove`
 	 * (JSON Pointer paths), `move` and `copy` (`{ from, path }` JSON Pointer pairs),
 	 * and `test` (JSON Pointer key-value pairs) and converts them to JSON Patch
@@ -16673,15 +16670,7 @@
 	    validate() {
 	        if (!this.parameters.id)
 	            return 'Relationship id cannot be empty';
-	        const { add, replace, remove, move, copy, test } = this.parameters;
-	        const hasAdd = add && Object.keys(add).length > 0;
-	        const hasReplace = replace && Object.keys(replace).length > 0;
-	        const hasRemove = remove && remove.length > 0;
-	        const hasMove = move && move.length > 0;
-	        const hasCopy = copy && copy.length > 0;
-	        const hasTest = test && Object.keys(test).length > 0;
-	        if (!hasAdd && !hasReplace && !hasRemove && !hasMove && !hasCopy && !hasTest)
-	            return 'At least one of add, replace, remove, move, copy, or test must be provided';
+	        return validateJsonPatchInput(this.parameters);
 	    }
 	    get headers() {
 	        var _a;
@@ -16695,8 +16684,8 @@
 	        return `/v1/datasync/subkeys/${subscribeKey}/relationships/${encodeString(id)}`;
 	    }
 	    get body() {
-	        const { add, replace, remove, move, copy, test } = this.parameters;
-	        const jsonPatchOps = toJsonPatchOperations({ add, replace, remove, move, copy, test });
+	        const { add, replace, remove, move, copy, test, operations } = this.parameters;
+	        const jsonPatchOps = toJsonPatchOperations({ add, replace, remove, move, copy, test, operations });
 	        return JSON.stringify(jsonPatchOps);
 	    }
 	}
@@ -16795,14 +16784,6 @@
 	 *
 	 * @internal
 	 */
-	// --------------------------------------------------------
-	// ----------------------- Defaults -----------------------
-	// --------------------------------------------------------
-	// region Defaults
-	/**
-	 * Default number of items per page.
-	 */
-	const DEFAULT_LIMIT = 20;
 	// endregion
 	/**
 	 * Get Entities request.
@@ -16811,11 +16792,8 @@
 	 */
 	class GetEntitiesRequest extends AbstractRequest {
 	    constructor(parameters) {
-	        var _a;
 	        super();
 	        this.parameters = parameters;
-	        // Apply defaults.
-	        (_a = parameters.limit) !== null && _a !== void 0 ? _a : (parameters.limit = DEFAULT_LIMIT);
 	    }
 	    operation() {
 	        return RequestOperation$1.PNGetDataSyncEntitiesOperation;
@@ -16838,7 +16816,7 @@
 	    get queryParameters() {
 	        const { class: entityClass, classVersion, classLevel, cursor, limit, filter, filterFast, sort } = this.parameters;
 	        const sorting = serializeDataSyncSort(sort);
-	        return Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({ entity_class: entityClass }, (classVersion !== undefined ? { entity_class_version: `${classVersion}` } : {})), (classLevel ? { entity_class_level: classLevel } : {})), (cursor ? { cursor } : {})), (limit ? { limit: `${limit}` } : {})), (filter ? { filter } : {})), (filterFast ? { filter_fast: filterFast } : {})), (sorting.length ? { sort: sorting } : {}));
+	        return Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({ entity_class: entityClass }, (classVersion !== undefined ? { entity_class_version: `${classVersion}` } : {})), (classLevel ? { entity_class_level: classLevel } : {})), (cursor ? { cursor } : {})), (limit !== undefined ? { limit: `${limit}` } : {})), (filter ? { filter } : {})), (filterFast ? { filter_fast: filterFast } : {})), (sorting.length ? { sort: sorting } : {}));
 	    }
 	}
 
@@ -16947,6 +16925,7 @@
 	 * Update Entity REST API module.
 	 *
 	 * Partial update via JSON Patch (RFC 6902).
+	 * Pass `operations` to send an ordered list exactly as written. The grouped fields keep a fixed order.
 	 * Accepts `add`/`replace`/`test` (JSON Pointer key-value pairs), `remove`
 	 * (JSON Pointer paths), and `move`/`copy` (JSON Pointer from/path pairs), and
 	 * converts them to JSON Patch operations. Paths are sent verbatim.
@@ -16978,15 +16957,7 @@
 	    validate() {
 	        if (!this.parameters.id)
 	            return 'Entity id cannot be empty';
-	        const { add, replace, remove, move, copy, test } = this.parameters;
-	        const hasAdd = add && Object.keys(add).length > 0;
-	        const hasReplace = replace && Object.keys(replace).length > 0;
-	        const hasRemove = remove && remove.length > 0;
-	        const hasMove = move && move.length > 0;
-	        const hasCopy = copy && copy.length > 0;
-	        const hasTest = test && Object.keys(test).length > 0;
-	        if (!hasAdd && !hasReplace && !hasRemove && !hasMove && !hasCopy && !hasTest)
-	            return 'At least one of add, replace, remove, move, copy, or test must be provided';
+	        return validateJsonPatchInput(this.parameters);
 	    }
 	    get headers() {
 	        var _a;
@@ -17000,8 +16971,8 @@
 	        return `/v1/datasync/subkeys/${subscribeKey}/entities/${encodeString(id)}`;
 	    }
 	    get body() {
-	        const { add, replace, remove, move, copy, test } = this.parameters;
-	        const jsonPatchOps = toJsonPatchOperations({ add, replace, remove, move, copy, test });
+	        const { add, replace, remove, move, copy, test, operations } = this.parameters;
+	        const jsonPatchOps = toJsonPatchOperations({ add, replace, remove, move, copy, test, operations });
 	        return JSON.stringify(jsonPatchOps);
 	    }
 	}
@@ -17166,6 +17137,8 @@
 	    /**
 	     * Update an Entity (partial update via JSON Patch RFC 6902).
 	     *
+	     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+	     *
 	     * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
 	     * is the name an entity carries in responses and real-time events:
 	     *
@@ -17316,6 +17289,8 @@
 	    }
 	    /**
 	     * Update a Relationship (partial update via JSON Patch RFC 6902).
+	     *
+	     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
 	     *
 	     * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
 	     * is the name a relationship carries in responses and real-time events:
@@ -17469,6 +17444,8 @@
 	    /**
 	     * Update a User (partial update via JSON Patch RFC 6902).
 	     *
+	     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+	     *
 	     * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
 	     * is the name a user carries in responses and real-time events:
 	     *
@@ -17621,6 +17598,8 @@
 	    /**
 	     * Update a Channel (partial update via JSON Patch RFC 6902).
 	     *
+	     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
+	     *
 	     * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
 	     * is the name a channel carries in responses and real-time events:
 	     *
@@ -17772,6 +17751,8 @@
 	    }
 	    /**
 	     * Update a Membership (partial update via JSON Patch RFC 6902).
+	     *
+	     * Pass `operations` to send an ordered list as written; the grouped fields are emitted in a fixed order.
 	     *
 	     * Paths are JSON Pointers (RFC 6901). Address each field by its stored property name, which
 	     * is the name a membership carries in responses and real-time events:
