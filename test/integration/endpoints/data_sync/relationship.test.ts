@@ -273,7 +273,7 @@ describe('DataSync Relationship Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('setRelationship — PUT replace asserting participants; no `id` and no `relationshipClass` when omitted', async () => {
+  it('setRelationship PUT replace participants no `id` and no `relationshipClass` when omitted', async () => {
     const before = relationshipObject({
       id: 'requested-by-40771',
       createdAt: '2026-09-07T08:09:22.030338Z',
@@ -324,7 +324,7 @@ describe('DataSync Relationship Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('setRelationship — upsert creates: class goes on the wire as `relationshipClass` and 201 is surfaced', async () => {
+  it('setRelationship upsert creates class goes on the wire as `relationshipClass` and 201 is surfaced', async () => {
     const id = 'requested-by-40772';
     const entityAId = 'customer-81535';
     const entityBId = 'loanquote-96330';

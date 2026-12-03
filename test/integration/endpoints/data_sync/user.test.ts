@@ -315,7 +315,7 @@ describe('DataSync User Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('setUser — upsert creates with a subclass: class / classLevel / ttl go on the wire and 201 is surfaced', async () => {
+  it('setUser upsert creates with a subclass: class/classLevel/ttl go on the wire and 201 is surfaced', async () => {
     const id = 'user-40022';
     const created = userObject({ id, entityClass: 'Employee', entityClassLevel: 'SubKey' });
     const scope = utils

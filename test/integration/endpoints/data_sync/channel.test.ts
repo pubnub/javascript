@@ -290,7 +290,7 @@ describe('DataSync Channel Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('setChannel — upsert creates with a subclass: class / classLevel / ttl go on the wire and 201 is surfaced', async () => {
+  it('setChannel upsert creates with subclass class/classLevel/ttl go on the wire and 201 is surfaced', async () => {
     const id = 'JSchannel-73826';
     const payload = { kind: 'public', name: 'support', description: 'support' };
     const created = channelObject({ id, payload });
