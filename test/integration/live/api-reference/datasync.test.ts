@@ -719,7 +719,7 @@ describe('api-reference/datasync', () => {
       });
       console.log('getEntities (filter) response:', response.data);
       // snippet.end
-      // assert.ok(ids(response).includes(PRODUCT));
+      assert.ok(ids(response).includes(PRODUCT));
     }).timeout(60000);
 
     it('getEntitiesFilterFastExample: getEntities with filterFast finds the product at once', async () => {
