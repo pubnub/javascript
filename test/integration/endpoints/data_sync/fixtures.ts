@@ -41,6 +41,17 @@ export const notFoundError = (id: string) => ({
   errors: [{ errorCode: 'DS-0100', message: `Entity not found: ${id}` }],
 });
 
+/**
+ * `412` DS-0300 (ETAG_MISMATCH) envelope. The service returns it for a PUT whose `If-None-Match`
+ * matches a live record (e.g. `*` when the record already exists) or whose `If-Match` fails.
+ */
+export const preconditionFailedError = {
+  errors: [{ errorCode: 'DS-0300', message: 'Precondition failed' }],
+};
+
+/** Creation-time TTL override used by the set* upsert tests (one day, in seconds). */
+export const CREATION_TTL_SEC = 86400;
+
 // --------------------------------------------------------
 // ---------------------- List pages ----------------------
 // --------------------------------------------------------

@@ -1,5 +1,14 @@
 ---
 changelog:
+  - date: 2026-12-03
+    version: v14.1.0
+    changes:
+      - type: feature
+        text: "DataSync set operations are upserts now. added support for optional ttl parameter."
+      - type: feature
+        text: "Add optional `operations` to updateEntity/User/Channel/Membership/Relationship. Sent exactly as written, Reject `operations` mixed with grouped fields, and validate each operation."
+      - type: bug
+        text: "Treat 412 as non-retriable in retry policy."
   - date: 2026-11-24
     version: v14.0.1
     changes:
@@ -1547,7 +1556,7 @@ supported-platforms:
       - 'Ubuntu 14.04 and up'
       - 'Windows 7 and up'
     version: 'Pubnub Javascript for Node'
-version: '14.0.1'
+version: '14.1.0'
 sdks:
   - full-name: PubNub Javascript SDK
     short-name: Javascript
@@ -1563,7 +1572,7 @@ sdks:
           - distribution-type: source
             distribution-repository: GitHub release
             package-name: pubnub.js
-            location: https://github.com/pubnub/javascript/archive/refs/tags/v14.0.1.zip
+            location: https://github.com/pubnub/javascript/archive/refs/tags/v14.1.0.zip
             requires:
               - name: 'agentkeepalive'
                 min-version: '3.5.2'
@@ -2234,7 +2243,7 @@ sdks:
           - distribution-type: library
             distribution-repository: GitHub release
             package-name: pubnub.js
-            location: https://github.com/pubnub/javascript/releases/download/v14.0.1/pubnub.14.0.1.js
+            location: https://github.com/pubnub/javascript/releases/download/v14.1.0/pubnub.14.1.0.js
             requires:
               - name: 'agentkeepalive'
                 min-version: '3.5.2'

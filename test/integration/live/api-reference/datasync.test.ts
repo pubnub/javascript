@@ -1173,10 +1173,10 @@ describe('api-reference/datasync', () => {
       // The sample is written without semicolons, so the formatter must not touch it.
       /* eslint-disable prettier/prettier */
       // snippet.dataSyncProjectionSubscriptions
-      const user = pubnub.dataSyncUser('user-alice')
+      const user = pubnub.dataSyncUser('user-alice');
 
-      const base = user.subscription()                        // observes `user-alice`
-      const admin = user.subscription({ projection: 'admin' }) // observes `__admin__user-alice`
+      const base = user.subscription(); // observes `user-alice`
+      const admin = user.subscription({ projection: 'admin' }); // observes `__admin__user-alice`
       // snippet.end
       /* eslint-enable prettier/prettier */
       // The docs promise two independent data channels: the object itself and `__<projection>__<id>`.

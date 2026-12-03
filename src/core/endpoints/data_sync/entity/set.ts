@@ -1,8 +1,9 @@
 /**
  * Set Entity REST API module.
  *
- * Full resource replacement via PUT.
- * Note: `entityClass` is immutable and cannot be changed via update.
+ * Create or replace (upsert) via PUT: creates the entity when no live record exists at the path ID
+ * (HTTP 201), otherwise replaces it (HTTP 200). Creation requires `entityClass`; on replacement a
+ * supplied class / level is an immutable identity assertion.
  *
  * @internal
  */
@@ -63,6 +64,7 @@ export class SetEntityRequest<Response extends DataSync.SetEntityResponse> exten
     let headers = super.headers ?? {};
 
     if (this.parameters.ifMatchesEtag) headers = { ...headers, 'If-Match': this.parameters.ifMatchesEtag };
+    if (this.parameters.ifNoneMatch) headers = { ...headers, 'If-None-Match': this.parameters.ifNoneMatch };
 
     return {
       ...headers,
@@ -80,11 +82,14 @@ export class SetEntityRequest<Response extends DataSync.SetEntityResponse> exten
   }
 
   protected get body(): ArrayBuffer | string | undefined {
-    const { data } = this.parameters;
+    const { class: entityClass, classLevel, ttl, data } = this.parameters;
 
     return JSON.stringify({
       data: {
+        ...(entityClass !== undefined ? { entityClass } : {}),
         entityClassVersion: data.classVersion,
+        ...(classLevel !== undefined ? { entityClassLevel: classLevel } : {}),
+        ...(ttl !== undefined ? { entityTtlSec: ttl } : {}),
         ...(data.status !== undefined ? { status: data.status } : {}),
         ...(data.payload !== undefined ? { payload: data.payload } : {}),
       },

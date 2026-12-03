@@ -11,17 +11,6 @@ import * as DataSync from '../../../types/api/data-sync';
 import { KeySet, Query } from '../../../types/api';
 
 // --------------------------------------------------------
-// ----------------------- Defaults -----------------------
-// --------------------------------------------------------
-// region Defaults
-
-/**
- * Default number of items per page.
- */
-const DEFAULT_LIMIT = 20;
-// endregion
-
-// --------------------------------------------------------
 // ------------------------ Types -------------------------
 // --------------------------------------------------------
 // region Types
@@ -45,9 +34,6 @@ type RequestParameters = DataSync.GetUsersParameters & {
 export class GetUsersRequest<Response extends DataSync.GetUsersResponse> extends AbstractRequest<Response, Response> {
   constructor(private readonly parameters: RequestParameters) {
     super();
-
-    // Apply defaults.
-    parameters.limit ??= DEFAULT_LIMIT;
   }
 
   operation(): RequestOperation {
@@ -70,11 +56,11 @@ export class GetUsersRequest<Response extends DataSync.GetUsersResponse> extends
     const sorting = DataSync.serializeDataSyncSort(sort);
 
     return {
-      ...(entityClass ? { entity_class: entityClass } : {}),
+      ...(entityClass !== undefined ? { entity_class: entityClass } : {}),
       ...(classVersion !== undefined ? { entity_class_version: `${classVersion}` } : {}),
       ...(classLevel ? { entity_class_level: classLevel } : {}),
       ...(cursor ? { cursor } : {}),
-      ...(limit ? { limit: `${limit}` } : {}),
+      ...(limit !== undefined ? { limit: `${limit}` } : {}),
       ...(filter ? { filter } : {}),
       ...(filterFast ? { filter_fast: filterFast } : {}),
       ...(sorting.length ? { sort: sorting } : {}),
