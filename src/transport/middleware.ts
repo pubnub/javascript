@@ -151,26 +151,50 @@ export class PubNubMiddleware implements Transport {
     if (retryPolicy !== undefined) {
       let retryTimeout: ReturnType<typeof setTimeout> | undefined;
       let activeCancellation: CancellationController | undefined;
+      let rejectRetry: ((error: PubNubAPIError) => void) | undefined;
       let canceled = false;
+      let settled = false;
       let attempt = 0;
+
+      const rejectCancelled = () => {
+        if (settled) return;
+
+        settled = true;
+        if (retryTimeout) clearTimeout(retryTimeout);
+        const error = new Error('Aborted');
+        error.name = 'AbortError';
+        rejectRetry?.(PubNubAPIError.create(error));
+      };
 
       const cancellation: CancellationController = {
         abort: (reason) => {
           canceled = true;
           if (retryTimeout) clearTimeout(retryTimeout);
+          // Settle before aborting the active attempt so a late success or another retry cannot win.
+          rejectCancelled();
           if (activeCancellation) activeCancellation.abort(reason);
         },
       };
 
       const retryableRequest = new Promise<TransportResponse>((resolve, reject) => {
+        rejectRetry = reject;
+
         const trySendRequest = () => {
-          // Check whether the request already has been canceled and there is no retry should proceed.
-          if (canceled) return;
+          // A retry callback can already be queued when cancel runs. Do not send it.
+          if (canceled || settled) {
+            rejectCancelled();
+            return;
+          }
 
           const [attemptPromise, attemptCancellation] = transport.makeSendable(this.request(req));
           activeCancellation = attemptCancellation;
 
           const responseHandler = (res?: TransportResponse, error?: PubNubAPIError) => {
+            if (canceled || settled) {
+              rejectCancelled();
+              return;
+            }
+
             let delay = -1;
 
             // Retry ability (error category, HTTP status code, excluded endpoints and attempts count) is entirely
@@ -182,9 +206,12 @@ export class PubNubMiddleware implements Transport {
               attempt++;
               this.logger.warn('PubNubMiddleware', `HTTP request retry #${attempt} in ${delay}ms.`);
               retryTimeout = setTimeout(() => trySendRequest(), delay);
-            } else {
-              if (res) resolve(res);
-              else if (error) reject(error);
+            } else if (res) {
+              settled = true;
+              resolve(res);
+            } else if (error) {
+              settled = true;
+              reject(error);
             }
           };
 

@@ -93,6 +93,7 @@ export const makeConfiguration = (
 ): PrivateClientConfiguration & PrivateConfigurationFields => {
   // Set the default retry policy for subscribing (if new subscribe logic not used).
   if (!base.retryConfiguration && base.enableEventEngine) {
+    // Only `Endpoint.Subscribe` and `Endpoint.PresenceHeartbeat` are retried by default.
     base.retryConfiguration = RetryPolicy.ExponentialRetryPolicy({
       minimumDelay: 2,
       maximumDelay: 150,

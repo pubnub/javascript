@@ -669,7 +669,7 @@ export class PubNubCore<
                 messageType: 'object',
                 message: { ...parameters },
                 details: 'Heartbeat with parameters:',
-                ignoredKeys: ['crypto', 'timeout', 'keySet', 'getFileUrl'],
+                ignoredKeys: ['abortSignal', 'crypto', 'timeout', 'keySet', 'getFileUrl'],
               }));
 
               return this.heartbeat(parameters, callback);
@@ -2926,11 +2926,18 @@ export class PubNubCore<
           callback(status, response);
         });
 
-      return this.sendRequest(request).then((response) => {
-        logResponse(response);
-        if (abortUnsubscribe) abortUnsubscribe();
-        return response;
-      });
+      return this.sendRequest(request).then(
+        (response) => {
+          logResponse(response);
+          if (abortUnsubscribe) abortUnsubscribe();
+          return response;
+        },
+        (error) => {
+          // Detach on failure and cancellation too, not only on success.
+          if (abortUnsubscribe) abortUnsubscribe();
+          throw error;
+        },
+      );
     } else throw new Error('Announce UUID Presence error: presence module disabled');
   }
   // endregion

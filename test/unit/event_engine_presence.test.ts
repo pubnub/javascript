@@ -168,19 +168,22 @@ describe('EventEngine', () => {
     // Expected: presence engine should only track [a,c], not [a,b,c]
 
     // Mock heartbeat requests (we'll verify state, not HTTP requests)
-    utils.createNock()
+    utils
+      .createNock()
       .get('/v2/presence/sub-key/demo/channel/a/heartbeat')
       .query(true)
       .reply(200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' })
       .persist();
-    
-    utils.createNock()
+
+    utils
+      .createNock()
       .get('/v2/presence/sub-key/demo/channel/a,b/heartbeat')
       .query(true)
       .reply(200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' })
       .persist();
-    
-    utils.createNock()
+
+    utils
+      .createNock()
       .get('/v2/presence/sub-key/demo/channel/a,c/heartbeat')
       .query(true)
       .reply(200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' })
@@ -226,7 +229,7 @@ describe('EventEngine', () => {
 
     await forEvent('LEFT', 1000);
 
-    // CRITICAL VERIFICATION: After unsubscribing from 'b', 
+    // CRITICAL VERIFICATION: After unsubscribing from 'b',
     // the presence engine should only track channel 'a'
     // This test verifies the fix is working
     expect(presenceEngine?.channels).to.deep.equal(['a']);
@@ -240,7 +243,7 @@ describe('EventEngine', () => {
     // FINAL VERIFICATION: Presence engine should only track channels [a, c]
     // This verifies the fix prevents stale channel 'b' from being tracked
     expect(presenceEngine?.channels).to.deep.equal(['a', 'c']);
-    
+
     // Verify that channel 'b' is NOT in the tracked channels
     expect(presenceEngine?.channels).to.not.include('b');
   });
@@ -249,23 +252,26 @@ describe('EventEngine', () => {
     // Test the same fix but for channel groups
     // Scenario: subscribe(group1) -> subscribe(group2) -> unsubscribe(group2) -> subscribe(group3)
     // Expected: presence engine should only track [group1, group3], not [group1, group2, group3]
-    
+
     // Mock heartbeat requests for channel groups (we'll verify state, not HTTP requests)
-    utils.createNock()
+    utils
+      .createNock()
       .get('/v2/presence/sub-key/demo/channel/,/heartbeat')
-      .query(query => query['channel-group'] === 'group1')
+      .query((query) => query['channel-group'] === 'group1')
       .reply(200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' })
       .persist();
-    
-    utils.createNock()
+
+    utils
+      .createNock()
       .get('/v2/presence/sub-key/demo/channel/,/heartbeat')
-      .query(query => query['channel-group'] === 'group1,group2')
+      .query((query) => query['channel-group'] === 'group1,group2')
       .reply(200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' })
       .persist();
-    
-    utils.createNock()
+
+    utils
+      .createNock()
       .get('/v2/presence/sub-key/demo/channel/,/heartbeat')
-      .query(query => query['channel-group'] === 'group1,group3')
+      .query((query) => query['channel-group'] === 'group1,group3')
       .reply(200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' })
       .persist();
 
@@ -322,7 +328,7 @@ describe('EventEngine', () => {
     // FINAL VERIFICATION: Presence engine should only track groups [group1, group3]
     // This verifies the fix prevents stale group 'group2' from being tracked
     expect(presenceEngine?.groups).to.deep.equal(['group1', 'group3']);
-    
+
     // Verify that group2 is NOT in the tracked groups
     expect(presenceEngine?.groups).to.not.include('group2');
   });
@@ -330,17 +336,19 @@ describe('EventEngine', () => {
   it('should properly reset all channel tracking when calling leaveAll', async () => {
     // This test verifies that leaveAll properly resets internal channel and group tracking
     // Scenario: subscribe(a,b) -> subscribe(groups: [g1,g2]) -> leaveAll -> verify empty tracking
-    
+
     // Mock heartbeat requests
-    utils.createNock()
+    utils
+      .createNock()
       .get('/v2/presence/sub-key/demo/channel/a,b/heartbeat')
       .query(true)
       .reply(200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' })
       .persist();
-    
-    utils.createNock()
+
+    utils
+      .createNock()
       .get('/v2/presence/sub-key/demo/channel/a,b/heartbeat')
-      .query(query => query['channel-group'] === 'group1,group2')
+      .query((query) => query['channel-group'] === 'group1,group2')
       .reply(200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' })
       .persist();
 
@@ -388,7 +396,7 @@ describe('EventEngine', () => {
     // This test verifies the leaveAll fix is working
     expect(presenceEngine?.channels).to.deep.equal([]);
     expect(presenceEngine?.groups).to.deep.equal([]);
-    
+
     // Double-check that no channels or groups remain tracked
     expect(presenceEngine?.channels).to.have.lengthOf(0);
     expect(presenceEngine?.groups).to.have.lengthOf(0);
@@ -397,15 +405,16 @@ describe('EventEngine', () => {
   it('should properly clear presence state for all channels and groups when calling leaveAll', async () => {
     // This test verifies that leaveAll clears presence state for all tracked channels/groups
     // and that subsequent operations start with clean state
-    
+
     // Mock heartbeat requests
-    utils.createNock()
+    utils
+      .createNock()
       .get('/v2/presence/sub-key/demo/channel/test1,test2/heartbeat')
       .query(true)
       .reply(200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' })
       .persist();
 
-    // Mock leaveAll request  
+    // Mock leaveAll request
     utils.createPresenceMockScopes({
       subKey: 'demo',
       presenceType: 'leave',
@@ -421,7 +430,7 @@ describe('EventEngine', () => {
     const presenceEngine = pubnub.presenceEventEngine;
 
     // Step 1: Join channels with presence state
-    // @ts-expect-error Intentional access to the private interface.  
+    // @ts-expect-error Intentional access to the private interface.
     pubnub.join({ channels: ['test1', 'test2'] });
 
     await forEvent('JOINED', 1000);
@@ -452,9 +461,10 @@ describe('EventEngine', () => {
   it('should handle leaveAll correctly when called with offline flag', async () => {
     // This test verifies that leaveAll(true) properly handles offline scenarios
     // and still resets internal tracking even when offline
-    
+
     // Mock heartbeat requests
-    utils.createNock()
+    utils
+      .createNock()
       .get('/v2/presence/sub-key/demo/channel/offline-test/heartbeat')
       .query(true)
       .reply(200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' })
@@ -491,7 +501,7 @@ describe('EventEngine', () => {
   it('should handle leaveAll when no channels or groups are tracked', async () => {
     // This test verifies that leaveAll behaves correctly when called with empty tracking
     // (edge case that should not cause errors)
-    
+
     engine.subscribe(
       (change: { type: string; event: { type: string } } | { type: string; toState: { label: string } }) =>
         'toState' in change ? stateChanges.push(change) : receivedEvents.push(change),
@@ -551,7 +561,8 @@ describe('EventEngine', () => {
         expect(delayTimers).to.have.lengthOf(1);
 
         pubnub.destroy(true);
-        // Cancellation is dispatched asynchronously (`AbortSignal` notifies listeners on the next tick).
+        // `AbortSignal` notifies listeners inside `abort()`, so the delay timer is cleared before
+        // `destroy()` returns. Yield once so a missed cancel would still be observable.
         await sleep(50);
 
         expect(cancelledTimers.has(delayTimers[0])).to.equal(true);
@@ -608,6 +619,266 @@ describe('EventEngine', () => {
       await sleep(2500);
 
       expect(heartbeats - heartbeatsAtReset).to.be.at.most(1);
+    });
+  });
+
+  describe('heartbeat retry', () => {
+    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+    function retryingClient() {
+      return new PubNub({
+        subscribeKey: 'demo',
+        publishKey: 'demo',
+        userId: 'heartbeat-retry-user',
+        enableEventEngine: true,
+        heartbeatInterval: 60,
+        retryConfiguration: PubNub.LinearRetryPolicy({
+          delay: 2,
+          maximumRetry: 1,
+          excluded: [
+            PubNub.Endpoint.MessageSend,
+            PubNub.Endpoint.Subscribe,
+            // Heartbeat has its own group, so it is still retried with the rest of presence excluded.
+            PubNub.Endpoint.Presence,
+            PubNub.Endpoint.Files,
+            PubNub.Endpoint.MessageStorage,
+            PubNub.Endpoint.ChannelGroups,
+            PubNub.Endpoint.DevicePushNotifications,
+            PubNub.Endpoint.AppContext,
+            PubNub.Endpoint.MessageReactions,
+          ],
+        }),
+      });
+    }
+
+    function mockHeartbeatTraffic() {
+      const paths: string[] = [];
+      let heartbeats = 0;
+
+      utils
+        .createNock()
+        .persist()
+        .get(/\/v2\/presence\/sub-key\/demo\/channel\/.+\/heartbeat$/)
+        .query(true)
+        .reply((uri) => {
+          heartbeats += 1;
+          paths.push(uri);
+          if (heartbeats === 1) return [500, ''];
+          return [200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' }];
+        });
+
+      utils
+        .createNock()
+        .persist()
+        .get(/\/v2\/presence\/sub-key\/demo\/channel\/.+\/leave$/)
+        .query(true)
+        .reply(200, '{"status":200,"message":"OK","service":"Presence"}', { 'content-type': 'text/javascript' });
+
+      return { paths, count: () => heartbeats };
+    }
+
+    function presenceState(client: PubNub): string | undefined {
+      // @ts-expect-error Access internal state for verification
+      return client.presenceEventEngine?._engine.currentState?.label;
+    }
+
+    async function withRetryCapture(body: (retryCallbacks: Array<() => void>) => Promise<void>) {
+      const { setTimeout: scheduleTimeout } = global;
+      const retryCallbacks: Array<() => void> = [];
+
+      global.setTimeout = ((callback: TimerHandler, delay?: number, ...args: unknown[]) => {
+        if (typeof callback === 'function' && typeof delay === 'number' && delay >= 2000 && delay < 4000)
+          retryCallbacks.push(() => callback(...(args as [])));
+
+        return scheduleTimeout(callback as () => void, delay, ...args);
+      }) as typeof setTimeout;
+
+      try {
+        await body(retryCallbacks);
+      } finally {
+        global.setTimeout = scheduleTimeout;
+      }
+    }
+
+    async function waitForRetry(retryCallbacks: Array<() => void>) {
+      const started = Date.now();
+      while (retryCallbacks.length === 0) {
+        if (Date.now() - started > 2000) throw new Error('Timed out waiting for heartbeat retry');
+        await sleep(10);
+      }
+    }
+
+    /**
+     * Run `body` with retry delays (2-4s) shortened to a few milliseconds.
+     */
+    async function withFastRetries(body: () => Promise<void>) {
+      const { setTimeout: scheduleTimeout } = global;
+
+      global.setTimeout = ((callback: TimerHandler, delay?: number, ...args: unknown[]) => {
+        const fast = typeof delay === 'number' && delay >= 2000 && delay < 4000;
+        return scheduleTimeout(callback as () => void, fast ? 10 : delay, ...args);
+      }) as typeof setTimeout;
+
+      try {
+        await body();
+      } finally {
+        global.setTimeout = scheduleTimeout;
+      }
+    }
+
+    async function waitFor(condition: () => boolean, description: string) {
+      const started = Date.now();
+      while (!condition()) {
+        if (Date.now() - started > 2000) throw new Error(`Timed out waiting for ${description}`);
+        await sleep(10);
+      }
+    }
+
+    function defaultPolicyClient() {
+      return new PubNub({
+        subscribeKey: 'demo',
+        publishKey: 'demo',
+        userId: 'heartbeat-retry-user',
+        enableEventEngine: true,
+        heartbeatInterval: 60,
+      });
+    }
+
+    function presenceEngine(client: PubNub) {
+      // @ts-expect-error Access internal presence event engine for test purpose.
+      return client.presenceEventEngine as {
+        join: (parameters: { channels?: string[]; groups?: string[] }) => void;
+        leave: (parameters: { channels?: string[]; groups?: string[] }) => void;
+        _engine: { subscribe: (listener: (change: { type: string; toState?: { label: string } }) => void) => void };
+      };
+    }
+
+    it('should retry a failed heartbeat under the default policy without entering HEARTBEAT_FAILED', async () => {
+      const client = defaultPolicyClient();
+      const traffic = mockHeartbeatTraffic();
+      const states: string[] = [];
+      presenceEngine(client)._engine.subscribe((change) => {
+        if (change.type === 'transitionDone' && change.toState) states.push(change.toState.label);
+      });
+
+      try {
+        await withFastRetries(async () => {
+          presenceEngine(client).join({ channels: ['retry-channel'] });
+          await waitFor(() => traffic.count() === 2, 'heartbeat retry');
+          await sleep(20);
+
+          expect(states).to.not.include('HEARTBEAT_FAILED');
+          expect(presenceState(client)).to.equal('HEARTBEAT_COOLDOWN');
+        });
+      } finally {
+        client.destroy(true);
+      }
+    });
+
+    it('should not retry a failed leave under the default policy', async () => {
+      const client = defaultPolicyClient();
+      let heartbeats = 0;
+      let leaves = 0;
+
+      utils
+        .createNock()
+        .persist()
+        .get(/\/v2\/presence\/sub-key\/demo\/channel\/.+\/heartbeat$/)
+        .query(true)
+        .reply(() => {
+          heartbeats += 1;
+          return [200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' }];
+        });
+      utils
+        .createNock()
+        .persist()
+        .get(/\/v2\/presence\/sub-key\/demo\/channel\/.+\/leave$/)
+        .query(true)
+        .reply(() => {
+          leaves += 1;
+          return [500, ''];
+        });
+
+      try {
+        await withFastRetries(async () => {
+          presenceEngine(client).join({ channels: ['retry-channel'] });
+          await waitFor(() => heartbeats === 1, 'first heartbeat');
+
+          presenceEngine(client).leave({ channels: ['retry-channel'] });
+          await waitFor(() => leaves === 1, 'leave');
+          await sleep(100);
+
+          expect(leaves).to.equal(1);
+        });
+      } finally {
+        client.destroy(true);
+      }
+    });
+
+    it('should not send another heartbeat when unsubscribeAll runs during a retry', async () => {
+      const client = retryingClient();
+      const traffic = mockHeartbeatTraffic();
+
+      try {
+        await withRetryCapture(async (retryCallbacks) => {
+          client.subscribe({ channels: ['retry-channel'] });
+          await waitForRetry(retryCallbacks);
+
+          client.unsubscribeAll();
+          retryCallbacks[0]();
+          await sleep(50);
+
+          expect(traffic.count()).to.equal(1);
+          expect(presenceState(client)).to.equal('HEARTBEAT_INACTIVE');
+        });
+      } finally {
+        client.destroy(true);
+      }
+    });
+
+    it('should not send another heartbeat when unsubscribe runs during a retry', async () => {
+      const client = retryingClient();
+      const traffic = mockHeartbeatTraffic();
+
+      try {
+        await withRetryCapture(async (retryCallbacks) => {
+          client.subscribe({ channels: ['retry-channel'] });
+          await waitForRetry(retryCallbacks);
+
+          client.unsubscribe({ channels: ['retry-channel'] });
+          retryCallbacks[0]();
+          await sleep(50);
+
+          expect(traffic.count()).to.equal(1);
+        });
+      } finally {
+        client.destroy(true);
+      }
+    });
+
+    it('should not send the retried heartbeat when unsubscribing one of two channels', async () => {
+      const client = retryingClient();
+      const traffic = mockHeartbeatTraffic();
+
+      try {
+        await withRetryCapture(async (retryCallbacks) => {
+          client.subscribe({ channels: ['keep', 'drop'] });
+          await waitForRetry(retryCallbacks);
+
+          client.unsubscribe({ channels: ['drop'] });
+          retryCallbacks[0]();
+          await sleep(50);
+
+          const retried = traffic.paths.filter((path) => path.includes('keep,drop') || path.includes('keep%2Cdrop'));
+          const remaining = traffic.paths.filter((path) => /\/channel\/keep\/heartbeat/.test(path));
+
+          expect(retried).to.have.lengthOf(1);
+          expect(remaining).to.have.lengthOf(1);
+          expect(traffic.paths).to.have.lengthOf(2);
+        });
+      } finally {
+        client.destroy(true);
+      }
     });
   });
 });
