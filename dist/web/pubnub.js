@@ -4326,9 +4326,12 @@
 	/**
 	 * HTTP status codes which represent definitive client-side outcomes and shouldn't be retried.
 	 *
+	 * `412` is a failed `If-Match` / `If-None-Match` precondition: resending the same conditional
+	 * request can never succeed.
+	 *
 	 * @internal
 	 */
-	const NON_RETRIABLE_STATUS_CODES = [404, 409];
+	const NON_RETRIABLE_STATUS_CODES = [404, 409, 412];
 	// --------------------------------------------------------
 	// ------------------------ Types -------------------------
 	// --------------------------------------------------------
@@ -15493,9 +15496,9 @@
 	        return `/v1/datasync/subkeys/${subscribeKey}/users`;
 	    }
 	    get body() {
-	        const { id, class: entityClass, classLevel, data } = this.parameters;
+	        const { id, class: entityClass, classLevel, ttl, data } = this.parameters;
 	        return JSON.stringify({
-	            data: Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (id !== undefined ? { id } : {})), (entityClass !== undefined ? { entityClass } : {})), { entityClassVersion: data.classVersion }), (classLevel !== undefined ? { entityClassLevel: classLevel } : {})), (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
+	            data: Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (id !== undefined ? { id } : {})), (entityClass !== undefined ? { entityClass } : {})), { entityClassVersion: data.classVersion }), (classLevel !== undefined ? { entityClassLevel: classLevel } : {})), (ttl !== undefined ? { entityTtlSec: ttl } : {})), (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
 	        });
 	    }
 	}
@@ -15622,7 +15625,8 @@
 	/**
 	 * Set User REST API module.
 	 *
-	 * Full resource replacement via PUT.
+	 * Create or replace (upsert) via PUT: creates the user when no live record exists at the path ID
+	 * (HTTP 201), otherwise replaces it (HTTP 200). An omitted class creates a Global `User`.
 	 *
 	 * @internal
 	 */
@@ -15661,6 +15665,8 @@
 	        let headers = (_a = super.headers) !== null && _a !== void 0 ? _a : {};
 	        if (this.parameters.ifMatchesEtag)
 	            headers = Object.assign(Object.assign({}, headers), { 'If-Match': this.parameters.ifMatchesEtag });
+	        if (this.parameters.ifNoneMatch)
+	            headers = Object.assign(Object.assign({}, headers), { 'If-None-Match': this.parameters.ifNoneMatch });
 	        return Object.assign(Object.assign({}, headers), { 'Content-Type': 'application/vnd.pubnub.objects.user+json;version=1' });
 	    }
 	    get path() {
@@ -15668,9 +15674,9 @@
 	        return `/v1/datasync/subkeys/${subscribeKey}/users/${encodeString(id)}`;
 	    }
 	    get body() {
-	        const { data } = this.parameters;
+	        const { class: entityClass, classLevel, ttl, data } = this.parameters;
 	        return JSON.stringify({
-	            data: Object.assign(Object.assign({ entityClassVersion: data.classVersion }, (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
+	            data: Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (entityClass !== undefined ? { entityClass } : {})), { entityClassVersion: data.classVersion }), (classLevel !== undefined ? { entityClassLevel: classLevel } : {})), (ttl !== undefined ? { entityTtlSec: ttl } : {})), (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
 	        });
 	    }
 	}
@@ -15859,9 +15865,9 @@
 	        return `/v1/datasync/subkeys/${subscribeKey}/channels`;
 	    }
 	    get body() {
-	        const { id, class: entityClass, classLevel, data } = this.parameters;
+	        const { id, class: entityClass, classLevel, ttl, data } = this.parameters;
 	        return JSON.stringify({
-	            data: Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (id !== undefined ? { id } : {})), (entityClass !== undefined ? { entityClass } : {})), { entityClassVersion: data.classVersion }), (classLevel !== undefined ? { entityClassLevel: classLevel } : {})), (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
+	            data: Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (id !== undefined ? { id } : {})), (entityClass !== undefined ? { entityClass } : {})), { entityClassVersion: data.classVersion }), (classLevel !== undefined ? { entityClassLevel: classLevel } : {})), (ttl !== undefined ? { entityTtlSec: ttl } : {})), (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
 	        });
 	    }
 	}
@@ -15917,7 +15923,8 @@
 	/**
 	 * Set Channel REST API module.
 	 *
-	 * Full resource replacement via PUT.
+	 * Create or replace (upsert) via PUT: creates the channel when no live record exists at the path ID
+	 * (HTTP 201), otherwise replaces it (HTTP 200). An omitted class creates a Global `Channel`.
 	 *
 	 * @internal
 	 */
@@ -15956,6 +15963,8 @@
 	        let headers = (_a = super.headers) !== null && _a !== void 0 ? _a : {};
 	        if (this.parameters.ifMatchesEtag)
 	            headers = Object.assign(Object.assign({}, headers), { 'If-Match': this.parameters.ifMatchesEtag });
+	        if (this.parameters.ifNoneMatch)
+	            headers = Object.assign(Object.assign({}, headers), { 'If-None-Match': this.parameters.ifNoneMatch });
 	        return Object.assign(Object.assign({}, headers), { 'Content-Type': 'application/vnd.pubnub.objects.channel+json;version=1' });
 	    }
 	    get path() {
@@ -15963,9 +15972,9 @@
 	        return `/v1/datasync/subkeys/${subscribeKey}/channels/${encodeString(id)}`;
 	    }
 	    get body() {
-	        const { data } = this.parameters;
+	        const { class: entityClass, classLevel, ttl, data } = this.parameters;
 	        return JSON.stringify({
-	            data: Object.assign(Object.assign({ entityClassVersion: data.classVersion }, (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
+	            data: Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (entityClass !== undefined ? { entityClass } : {})), { entityClassVersion: data.classVersion }), (classLevel !== undefined ? { entityClassLevel: classLevel } : {})), (ttl !== undefined ? { entityTtlSec: ttl } : {})), (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
 	        });
 	    }
 	}
@@ -16217,7 +16226,8 @@
 	/**
 	 * Set Membership REST API module.
 	 *
-	 * Full resource replacement via PUT.
+	 * Create or replace (upsert) via PUT: creates the membership when no live record exists at the
+	 * path ID (HTTP 201), otherwise replaces it (HTTP 200). The class is always Global `Membership`.
 	 *
 	 * @internal
 	 */
@@ -16244,12 +16254,10 @@
 	        });
 	    }
 	    validate() {
+	        // `userId` / `channelId` are optional: only creation needs them, and the service decides
+	        // whether the PUT creates or replaces.
 	        if (!this.parameters.id)
 	            return 'Membership id cannot be empty';
-	        if (!this.parameters.userId)
-	            return 'User id cannot be empty';
-	        if (!this.parameters.channelId)
-	            return 'Channel id cannot be empty';
 	        if (!this.parameters.data)
 	            return 'Membership data cannot be empty';
 	        if (!this.parameters.data.classVersion)
@@ -16260,6 +16268,8 @@
 	        let headers = (_a = super.headers) !== null && _a !== void 0 ? _a : {};
 	        if (this.parameters.ifMatchesEtag)
 	            headers = Object.assign(Object.assign({}, headers), { 'If-Match': this.parameters.ifMatchesEtag });
+	        if (this.parameters.ifNoneMatch)
+	            headers = Object.assign(Object.assign({}, headers), { 'If-None-Match': this.parameters.ifNoneMatch });
 	        return Object.assign(Object.assign({}, headers), { 'Content-Type': 'application/vnd.pubnub.objects.membership+json;version=1' });
 	    }
 	    get path() {
@@ -16269,8 +16279,7 @@
 	    get body() {
 	        const { userId, channelId, data } = this.parameters;
 	        return JSON.stringify({
-	            data: Object.assign(Object.assign({ userId,
-	                channelId, relationshipClassVersion: data.classVersion }, (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
+	            data: Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (userId !== undefined ? { userId } : {})), (channelId !== undefined ? { channelId } : {})), { relationshipClassVersion: data.classVersion }), (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
 	        });
 	    }
 	}
@@ -16529,7 +16538,8 @@
 	/**
 	 * Set Relationship REST API module.
 	 *
-	 * Full resource replacement via PUT.
+	 * Create or replace (upsert) via PUT: creates the relationship when no live record exists at the
+	 * path ID (HTTP 201), otherwise replaces it (HTTP 200).
 	 *
 	 * @internal
 	 */
@@ -16556,12 +16566,10 @@
 	        });
 	    }
 	    validate() {
+	        // `class` / `entityAId` / `entityBId` are optional: only creation needs them, and the service
+	        // decides whether the PUT creates or replaces.
 	        if (!this.parameters.id)
 	            return 'Relationship id cannot be empty';
-	        if (!this.parameters.entityAId)
-	            return 'Entity A id cannot be empty';
-	        if (!this.parameters.entityBId)
-	            return 'Entity B id cannot be empty';
 	        if (!this.parameters.data)
 	            return 'Relationship data cannot be empty';
 	        if (!this.parameters.data.classVersion)
@@ -16572,6 +16580,8 @@
 	        let headers = (_a = super.headers) !== null && _a !== void 0 ? _a : {};
 	        if (this.parameters.ifMatchesEtag)
 	            headers = Object.assign(Object.assign({}, headers), { 'If-Match': this.parameters.ifMatchesEtag });
+	        if (this.parameters.ifNoneMatch)
+	            headers = Object.assign(Object.assign({}, headers), { 'If-None-Match': this.parameters.ifNoneMatch });
 	        return Object.assign(Object.assign({}, headers), { 'Content-Type': 'application/vnd.pubnub.objects.relationship+json;version=1' });
 	    }
 	    get path() {
@@ -16579,10 +16589,9 @@
 	        return `/v1/datasync/subkeys/${subscribeKey}/relationships/${encodeString(id)}`;
 	    }
 	    get body() {
-	        const { entityAId, entityBId, data } = this.parameters;
+	        const { class: relationshipClass, entityAId, entityBId, data } = this.parameters;
 	        return JSON.stringify({
-	            data: Object.assign(Object.assign({ entityAId,
-	                entityBId, relationshipClassVersion: data.classVersion }, (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
+	            data: Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (entityAId !== undefined ? { entityAId } : {})), (entityBId !== undefined ? { entityBId } : {})), (relationshipClass !== undefined ? { relationshipClass } : {})), { relationshipClassVersion: data.classVersion }), (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
 	        });
 	    }
 	}
@@ -16774,9 +16783,9 @@
 	        return `/v1/datasync/subkeys/${subscribeKey}/entities`;
 	    }
 	    get body() {
-	        const { id, class: entityClass, classLevel, data } = this.parameters;
+	        const { id, class: entityClass, classLevel, ttl, data } = this.parameters;
 	        return JSON.stringify({
-	            data: Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (id !== undefined ? { id } : {})), { entityClass, entityClassVersion: data.classVersion }), (classLevel !== undefined ? { entityClassLevel: classLevel } : {})), (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
+	            data: Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (id !== undefined ? { id } : {})), { entityClass, entityClassVersion: data.classVersion }), (classLevel !== undefined ? { entityClassLevel: classLevel } : {})), (ttl !== undefined ? { entityTtlSec: ttl } : {})), (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
 	        });
 	    }
 	}
@@ -16836,8 +16845,9 @@
 	/**
 	 * Set Entity REST API module.
 	 *
-	 * Full resource replacement via PUT.
-	 * Note: `entityClass` is immutable and cannot be changed via update.
+	 * Create or replace (upsert) via PUT: creates the entity when no live record exists at the path ID
+	 * (HTTP 201), otherwise replaces it (HTTP 200). Creation requires `entityClass`; on replacement a
+	 * supplied class / level is an immutable identity assertion.
 	 *
 	 * @internal
 	 */
@@ -16876,6 +16886,8 @@
 	        let headers = (_a = super.headers) !== null && _a !== void 0 ? _a : {};
 	        if (this.parameters.ifMatchesEtag)
 	            headers = Object.assign(Object.assign({}, headers), { 'If-Match': this.parameters.ifMatchesEtag });
+	        if (this.parameters.ifNoneMatch)
+	            headers = Object.assign(Object.assign({}, headers), { 'If-None-Match': this.parameters.ifNoneMatch });
 	        return Object.assign(Object.assign({}, headers), { 'Content-Type': 'application/vnd.pubnub.objects.entity+json;version=1' });
 	    }
 	    get path() {
@@ -16883,9 +16895,9 @@
 	        return `/v1/datasync/subkeys/${subscribeKey}/entities/${encodeString(id)}`;
 	    }
 	    get body() {
-	        const { data } = this.parameters;
+	        const { class: entityClass, classLevel, ttl, data } = this.parameters;
 	        return JSON.stringify({
-	            data: Object.assign(Object.assign({ entityClassVersion: data.classVersion }, (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
+	            data: Object.assign(Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (entityClass !== undefined ? { entityClass } : {})), { entityClassVersion: data.classVersion }), (classLevel !== undefined ? { entityClassLevel: classLevel } : {})), (ttl !== undefined ? { entityTtlSec: ttl } : {})), (data.status !== undefined ? { status: data.status } : {})), (data.payload !== undefined ? { payload: data.payload } : {})),
 	        });
 	    }
 	}
@@ -17131,7 +17143,7 @@
 	        });
 	    }
 	    /**
-	     * Set an Entity (full replacement via PUT).
+	     * Create or replace an Entity (upsert via PUT; HTTP 201 on creation, 200 on replacement).
 	     *
 	     * @param parameters - Request configuration parameters.
 	     * @param [callback] - Request completion handler callback.
@@ -17282,7 +17294,7 @@
 	        });
 	    }
 	    /**
-	     * Set a Relationship (full replacement via PUT).
+	     * Create or replace a Relationship (upsert via PUT; HTTP 201 on creation, 200 on replacement).
 	     *
 	     * @param parameters - Request configuration parameters.
 	     * @param [callback] - Request completion handler callback.
@@ -17434,7 +17446,7 @@
 	        });
 	    }
 	    /**
-	     * Set a User (full replacement via PUT).
+	     * Create or replace a User (upsert via PUT; HTTP 201 on creation, 200 on replacement).
 	     *
 	     * @param parameters - Request configuration parameters.
 	     * @param [callback] - Request completion handler callback.
@@ -17586,7 +17598,7 @@
 	        });
 	    }
 	    /**
-	     * Set a Channel (full replacement via PUT).
+	     * Create or replace a Channel (upsert via PUT; HTTP 201 on creation, 200 on replacement).
 	     *
 	     * @param parameters - Request configuration parameters.
 	     * @param [callback] - Request completion handler callback.
@@ -17738,7 +17750,7 @@
 	        });
 	    }
 	    /**
-	     * Set a Membership (full replacement via PUT).
+	     * Create or replace a Membership (upsert via PUT; HTTP 201 on creation, 200 on replacement).
 	     *
 	     * @param parameters - Request configuration parameters.
 	     * @param [callback] - Request completion handler callback.
