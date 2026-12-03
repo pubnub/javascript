@@ -542,16 +542,50 @@ describe('DataSync Relationship Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('getRelationships — defaults limit to 20 when the caller omits it', async () => {
+  it('getRelationships — omits limit when the caller omits it', async () => {
     const scope = utils
       .createNock()
-      // `GetRelationshipsRequest` applies `limit ??= 20` in its constructor, so an omitted limit still
-      // reaches the wire.
       .get(RELATIONSHIPS)
-      .query({ ...common, relationship_class: RELATIONSHIP_CLASS_REQUESTED_BY, limit: '20' })
-      .reply(200, { data: relationshipClassRows, meta: { has_next: false, limit: 20 } }, JSON_HEADERS);
+      .query({ ...common, relationship_class: RELATIONSHIP_CLASS_REQUESTED_BY })
+      .reply(200, { data: relationshipClassRows, meta: { has_next: false } }, JSON_HEADERS);
 
     await pubnub.dataSync.getRelationships({ class: RELATIONSHIP_CLASS_REQUESTED_BY });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getRelationships — sends limit=0 when the caller passes 0', async () => {
+    const scope = utils
+      .createNock()
+      .get(RELATIONSHIPS)
+      .query({ ...common, relationship_class: RELATIONSHIP_CLASS_REQUESTED_BY, limit: '0' })
+      .reply(200, { data: [], meta: { has_next: false, limit: 0 } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getRelationships({ class: RELATIONSHIP_CLASS_REQUESTED_BY, limit: 0 });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getRelationships — sends an empty entityAId as `entity_a_id`', async () => {
+    const scope = utils
+      .createNock()
+      .get(RELATIONSHIPS)
+      .query({ ...common, relationship_class: RELATIONSHIP_CLASS_REQUESTED_BY, entity_a_id: '' })
+      .reply(200, { data: [], meta: { has_next: false } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getRelationships({ class: RELATIONSHIP_CLASS_REQUESTED_BY, entityAId: '' });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getRelationships — sends an empty entityBId as `entity_b_id`', async () => {
+    const scope = utils
+      .createNock()
+      .get(RELATIONSHIPS)
+      .query({ ...common, relationship_class: RELATIONSHIP_CLASS_REQUESTED_BY, entity_b_id: '' })
+      .reply(200, { data: [], meta: { has_next: false } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getRelationships({ class: RELATIONSHIP_CLASS_REQUESTED_BY, entityBId: '' });
 
     assert.strictEqual(scope.isDone(), true);
   });
@@ -648,7 +682,6 @@ describe('DataSync Relationship Endpoints', () => {
         relationship_class_version: `${CLASS_VERSION}`,
         entity_a_id: entityAId,
         entity_b_id: entityBId,
-        limit: '20',
       })
       .reply(
         200,

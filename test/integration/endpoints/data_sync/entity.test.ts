@@ -656,16 +656,26 @@ describe('DataSync Entity Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('getEntities — defaults limit to 20 when the caller omits it', async () => {
+  it('getEntities — omits limit when the caller omits it', async () => {
     const scope = utils
       .createNock()
-      // `GetEntitiesRequest` applies `limit ??= 20` in its constructor, so an omitted limit still
-      // reaches the wire.
       .get(ENTITIES)
-      .query({ ...common, entity_class: ENTITY_CLASS_CUSTOMER, limit: '20' })
+      .query({ ...common, entity_class: ENTITY_CLASS_CUSTOMER })
       .reply(200, { data: entityListPage1, meta: { has_next: false } }, JSON_HEADERS);
 
     await pubnub.dataSync.getEntities({ class: ENTITY_CLASS_CUSTOMER });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getEntities — sends limit=0 when the caller passes 0', async () => {
+    const scope = utils
+      .createNock()
+      .get(ENTITIES)
+      .query({ ...common, entity_class: ENTITY_CLASS_CUSTOMER, limit: '0' })
+      .reply(200, { data: [], meta: { has_next: false, limit: 0 } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getEntities({ class: ENTITY_CLASS_CUSTOMER, limit: 0 });
 
     assert.strictEqual(scope.isDone(), true);
   });

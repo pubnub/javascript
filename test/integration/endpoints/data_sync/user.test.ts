@@ -499,7 +499,7 @@ describe('DataSync User Endpoints', () => {
   // --------------------------------------------------------
   // ------------------ List / page / query -----------------
   // --------------------------------------------------------
-  // `/users` takes no `entity_class` parameter — the class is implied by the endpoint.
+  // `class` is optional. When the caller supplies it, including `''`, it is sent as `entity_class`.
 
   it('getUsers — sends limit and returns the list envelope', async () => {
     const scope = utils
@@ -525,17 +525,59 @@ describe('DataSync User Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('getUsers — defaults limit to 20 when the caller omits it', async () => {
+  it('getUsers — omits limit when the caller omits it', async () => {
     const scope = utils
       .createNock()
-      // `GetUsersRequest` applies `limit ??= 20` in its constructor, so an omitted limit still
-      // reaches the wire.
       .get(USERS)
-      .query({ ...common, limit: '20' })
+      .query({ ...common })
       .reply(200, { data: userListPage1, meta: { has_next: false } }, JSON_HEADERS);
 
     await pubnub.dataSync.getUsers({});
 
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getUsers — sends limit=0 when the caller passes 0', async () => {
+    const scope = utils
+      .createNock()
+      .get(USERS)
+      .query({ ...common, limit: '0' })
+      .reply(200, { data: [], meta: { has_next: false, limit: 0 } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getUsers({ limit: 0 });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getUsers — sends an empty class as `entity_class`', async () => {
+    const scope = utils
+      .createNock()
+      .get(USERS)
+      .query({ ...common, entity_class: '' })
+      .reply(200, { data: [], meta: { has_next: false } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getUsers({ class: '' });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getUsers — surfaces a service 400 `errors[]` envelope on `status.errorData`', async () => {
+    const badRequest = { errors: [{ errorCode: 'DS-0004', message: 'Invalid limit' }] };
+    const scope = utils
+      .createNock()
+      .get(USERS)
+      .query({ ...common, limit: '0' })
+      .reply(400, badRequest, { 'content-type': 'application/json' });
+
+    await assert.rejects(
+      () => pubnub.dataSync.getUsers({ limit: 0 }),
+      (error: { message: string; status: { statusCode: number; errorData?: unknown } }) => {
+        assert.strictEqual(error.status.statusCode, 400);
+        assert.strictEqual(error.message, 'REST API request processing error, check status for details');
+        assert.deepStrictEqual(error.status.errorData, badRequest);
+        return true;
+      },
+    );
     assert.strictEqual(scope.isDone(), true);
   });
 

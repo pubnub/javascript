@@ -448,7 +448,6 @@ describe('DataSync Membership Endpoints', () => {
         user_id: userId,
         channel_id: channelId,
         relationship_class_version: `${CLASS_VERSION}`,
-        limit: '20',
       })
       .reply(
         200,
@@ -466,17 +465,51 @@ describe('DataSync Membership Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('getMemberships — defaults limit to 20 when the caller omits it', async () => {
+  it('getMemberships — omits limit when the caller omits it', async () => {
     const userId = 'user-99640';
     const scope = utils
       .createNock()
-      // `GetMembershipsRequest` applies `limit ??= 20` in its constructor, so an omitted limit still
-      // reaches the wire.
       .get(MEMBERSHIPS)
-      .query({ ...common, user_id: userId, limit: '20' })
+      .query({ ...common, user_id: userId })
       .reply(200, { data: membershipsOfUser(userId), meta: { has_next: false } }, JSON_HEADERS);
 
     await pubnub.dataSync.getMemberships({ userId });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getMemberships — sends limit=0 when the caller passes 0', async () => {
+    const scope = utils
+      .createNock()
+      .get(MEMBERSHIPS)
+      .query({ ...common, limit: '0' })
+      .reply(200, { data: [], meta: { has_next: false, limit: 0 } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getMemberships({ limit: 0 });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getMemberships — sends an empty userId as `user_id`', async () => {
+    const scope = utils
+      .createNock()
+      .get(MEMBERSHIPS)
+      .query({ ...common, user_id: '' })
+      .reply(200, { data: [], meta: { has_next: false } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getMemberships({ userId: '' });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getMemberships — sends an empty channelId as `channel_id`', async () => {
+    const scope = utils
+      .createNock()
+      .get(MEMBERSHIPS)
+      .query({ ...common, channel_id: '' })
+      .reply(200, { data: [], meta: { has_next: false } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getMemberships({ channelId: '' });
 
     assert.strictEqual(scope.isDone(), true);
   });

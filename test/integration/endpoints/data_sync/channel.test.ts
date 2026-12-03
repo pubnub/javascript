@@ -523,16 +523,38 @@ describe('DataSync Channel Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('getChannels — sends classVersion as `entity_class_version` and defaults limit to 20', async () => {
+  it('getChannels — sends classVersion as `entity_class_version` and omits an unspecified limit', async () => {
     const scope = utils
       .createNock()
-      // `GetChannelsRequest` applies `limit ??= 20` in its constructor, so an omitted limit still
-      // reaches the wire.
       .get(CHANNELS)
-      .query({ ...common, entity_class_version: `${CLASS_VERSION}`, limit: '20' })
+      .query({ ...common, entity_class_version: `${CLASS_VERSION}` })
       .reply(200, { data: listPage1, meta: { has_next: false } }, JSON_HEADERS);
 
     await pubnub.dataSync.getChannels({ classVersion: CLASS_VERSION });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getChannels — sends limit=0 when the caller passes 0', async () => {
+    const scope = utils
+      .createNock()
+      .get(CHANNELS)
+      .query({ ...common, limit: '0' })
+      .reply(200, { data: [], meta: { has_next: false, limit: 0 } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getChannels({ limit: 0 });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getChannels — sends an empty class as `entity_class`', async () => {
+    const scope = utils
+      .createNock()
+      .get(CHANNELS)
+      .query({ ...common, entity_class: '' })
+      .reply(200, { data: [], meta: { has_next: false } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getChannels({ class: '' });
 
     assert.strictEqual(scope.isDone(), true);
   });
