@@ -538,7 +538,7 @@ export class NodeTransport implements Transport {
     // `onClientConnected`). Mirrors `undici`'s default Agent factory: a single `Client` for `connections: 1`, otherwise
     // a `Pool`.
     const clientFactory = (origin: string | URL, clientOptions: object) =>
-      this.makeClient(origin, clientOptions as Client.Options, multiplex);
+      this.makeClient(origin, clientOptions, multiplex);
     options.factory = (origin, poolOptions) =>
       (poolOptions as Pool.Options).connections === 1
         ? clientFactory(origin, poolOptions)
@@ -568,7 +568,7 @@ export class NodeTransport implements Transport {
           if (!error && socket) this.onClientConnected(client, socket, multiplex);
 
           if (error) callback(error, null);
-          else callback(null, socket!);
+          else callback(null, socket);
         }),
     });
 

@@ -305,8 +305,11 @@ export function toJsonPatchOperations(input: JsonPatchInput): JsonPatchOperation
         case 'copy':
           ops.push({ op: operation.op, from: operation.from, path: operation.path });
           break;
-        default:
+        case 'add':
+        case 'replace':
+        case 'test':
           ops.push({ op: operation.op, path: operation.path, value: operation.value });
+          break;
       }
     }
     return ops;

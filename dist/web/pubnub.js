@@ -2758,7 +2758,7 @@
 	                    }
 	                }
 	                // Make sure to exclude `toJSON` function from the final object.
-	                const _a = this, status = __rest(_a, ["toJSON"]);
+	                const _a = this, { toJSON } = _a, status = __rest(_a, ["toJSON"]);
 	                return JSON.stringify(Object.assign(Object.assign({}, status), { errorData: normalizedErrorData }));
 	            },
 	        };
@@ -4708,7 +4708,6 @@
 	var uuid = {exports: {}};
 
 	/*! lil-uuid - v0.1 - MIT License - https://github.com/lil-js/uuid */
-	uuid.exports;
 
 	(function (module, exports) {
 		(function (root, factory) {
@@ -7839,7 +7838,7 @@
 	        const android = Object.assign({}, this.payload.android);
 	        const androidNotification = Object.assign({}, ((_c = android.notification) !== null && _c !== void 0 ? _c : {}));
 	        // Strip title/body from android.notification — they belong in top-level notification (or data for silent).
-	        const androidSpecificFields = __rest(androidNotification, ["title", "body"]);
+	        const { title: _t, body: _b } = androidNotification, androidSpecificFields = __rest(androidNotification, ["title", "body"]);
 	        if (this._isSilent) {
 	            // For silent (data-only) notifications, strip all `notification` fields
 	            // (both root and android) and move everything into the root `data` object.
@@ -7872,18 +7871,18 @@
 	                payload.data = Object.assign({}, this.payload.data);
 	            // android.notification should only contain android-specific fields (sound, icon, tag, etc.).
 	            if (Object.keys(androidSpecificFields).length) {
-	                const androidWithoutNotification = __rest(android, ["notification"]);
+	                const { notification: _ } = android, androidWithoutNotification = __rest(android, ["notification"]);
 	                payload.android = Object.assign(Object.assign({}, androidWithoutNotification), { notification: androidSpecificFields });
 	            }
 	            else {
-	                const androidWithoutNotification = __rest(android, ["notification"]);
+	                const { notification: _ } = android, androidWithoutNotification = __rest(android, ["notification"]);
 	                if (Object.keys(androidWithoutNotification).length) {
 	                    payload.android = androidWithoutNotification;
 	                }
 	            }
 	        }
 	        // Preserve other top-level FCM fields (apns, webpush, fcm_options, etc.).
-	        const _f = this.payload, otherFields = __rest(_f, ["notification", "android", "data", "pn_exceptions"]);
+	        const _f = this.payload, { notification: _n, android: _a, data: _d, pn_exceptions: _pe } = _f, otherFields = __rest(_f, ["notification", "android", "data", "pn_exceptions"]);
 	        Object.assign(payload, otherFields);
 	        if ((_e = this.payload.pn_exceptions) === null || _e === void 0 ? void 0 : _e.length)
 	            payload.pn_exceptions = this.payload.pn_exceptions;
