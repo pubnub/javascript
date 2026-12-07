@@ -742,7 +742,6 @@
     var uuid = {exports: {}};
 
     /*! lil-uuid - v0.1 - MIT License - https://github.com/lil-js/uuid */
-    uuid.exports;
 
     (function (module, exports) {
     	(function (root, factory) {
