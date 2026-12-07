@@ -76,7 +76,7 @@ export class CreateEntityRequest<Response extends DataSync.CreateEntityResponse>
   }
 
   protected get body(): ArrayBuffer | string | undefined {
-    const { id, class: entityClass, classLevel, data } = this.parameters;
+    const { id, class: entityClass, classLevel, ttl, data } = this.parameters;
 
     return JSON.stringify({
       data: {
@@ -84,6 +84,7 @@ export class CreateEntityRequest<Response extends DataSync.CreateEntityResponse>
         entityClass,
         entityClassVersion: data.classVersion,
         ...(classLevel !== undefined ? { entityClassLevel: classLevel } : {}),
+        ...(ttl !== undefined ? { entityTtlSec: ttl } : {}),
         ...(data.status !== undefined ? { status: data.status } : {}),
         ...(data.payload !== undefined ? { payload: data.payload } : {}),
       },

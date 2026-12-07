@@ -11,17 +11,6 @@ import * as DataSync from '../../../types/api/data-sync';
 import { KeySet, Query } from '../../../types/api';
 
 // --------------------------------------------------------
-// ----------------------- Defaults -----------------------
-// --------------------------------------------------------
-// region Defaults
-
-/**
- * Default number of items per page.
- */
-const DEFAULT_LIMIT = 20;
-// endregion
-
-// --------------------------------------------------------
 // ------------------------ Types -------------------------
 // --------------------------------------------------------
 // region Types
@@ -48,9 +37,6 @@ export class GetMembershipsRequest<Response extends DataSync.GetMembershipsRespo
 > {
   constructor(private readonly parameters: RequestParameters) {
     super();
-
-    // Apply defaults.
-    parameters.limit ??= DEFAULT_LIMIT;
   }
 
   operation(): RequestOperation {
@@ -73,11 +59,11 @@ export class GetMembershipsRequest<Response extends DataSync.GetMembershipsRespo
     const sorting = DataSync.serializeDataSyncSort(sort);
 
     return {
-      ...(userId ? { user_id: userId } : {}),
-      ...(channelId ? { channel_id: channelId } : {}),
+      ...(userId !== undefined ? { user_id: userId } : {}),
+      ...(channelId !== undefined ? { channel_id: channelId } : {}),
       ...(classVersion !== undefined ? { relationship_class_version: `${classVersion}` } : {}),
       ...(cursor ? { cursor } : {}),
-      ...(limit ? { limit: `${limit}` } : {}),
+      ...(limit !== undefined ? { limit: `${limit}` } : {}),
       ...(filter ? { filter } : {}),
       ...(filterFast ? { filter_fast: filterFast } : {}),
       ...(sorting.length ? { sort: sorting } : {}),

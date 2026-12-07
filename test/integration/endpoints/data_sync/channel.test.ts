@@ -7,6 +7,7 @@ import PubNub from '../../../../src/node/index';
 import utils from '../../../utils';
 import {
   CLASS_VERSION,
+  CREATION_TTL_SEC,
   NEXT_CURSOR,
   channelObject,
   filteredGroupRows,
@@ -14,6 +15,7 @@ import {
   listPage2,
   notFoundError,
   sortedDescRows,
+  preconditionFailedError,
 } from './fixtures';
 
 /** Content type the service uses for the channel resource, on both requests and responses. */
@@ -121,6 +123,40 @@ describe('DataSync Channel Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
+  it('createChannel — sends ttl as `entityTtlSec` and surfaces the resulting expiresAt', async () => {
+    const id = 'JSchannel-56801';
+    const created = channelObject({ id, createdAt: '2026-09-07T07:00:00.000000Z', expiresAt: '2026-09-08T07:00:00Z' });
+    const scope = utils
+      .createNock()
+      // The TTL override travels as `entityTtlSec`; the service reports only the derived `expiresAt`.
+      .post(CHANNELS, { data: { id, entityClassVersion: CLASS_VERSION, entityTtlSec: CREATION_TTL_SEC } })
+      .query(common)
+      .reply(201, { data: created }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.createChannel({
+      id,
+      ttl: CREATION_TTL_SEC,
+      data: { classVersion: CLASS_VERSION },
+    });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(res.data.expiresAt, created.expiresAt, 'expiresAt = createdAt + ttl');
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('createChannel — sends ttl 0 as `entityTtlSec: 0` (falsy value not dropped)', async () => {
+    const id = 'JSchannel-56802';
+    const scope = utils
+      .createNock()
+      .post(CHANNELS, { data: { id, entityClassVersion: CLASS_VERSION, entityTtlSec: 0 } })
+      .query(common)
+      .reply(201, { data: channelObject({ id }) }, JSON_HEADERS);
+
+    await pubnub.dataSync.createChannel({ id, ttl: 0, data: { classVersion: CLASS_VERSION } });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
   it('getChannel — GET reads back', async () => {
     const stored = channelObject({ id: 'JSchannel-90550', eTag: 'y16lds' });
     const scope = utils
@@ -217,7 +253,7 @@ describe('DataSync Channel Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('setChannel — PUT full replace, id travels in the path only', async () => {
+  it('setChannel — PUT replace, id in the path only; no creation identity in the body when omitted', async () => {
     const id = 'JSchannel-73825';
     const replaced = channelObject({
       id,
@@ -251,6 +287,122 @@ describe('DataSync Channel Endpoints', () => {
     assert.strictEqual(res.data.id, id);
     assert.strictEqual(res.data.status, 'inactive');
     assert.deepStrictEqual(res.data.payload, replaced.payload);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setChannel upsert creates with subclass class/classLevel/ttl go on the wire and 201 is surfaced', async () => {
+    const id = 'JSchannel-73826';
+    const payload = { kind: 'public', name: 'support', description: 'support' };
+    const created = channelObject({ id, payload });
+    const scope = utils
+      .createNock()
+      // Same wire names as POST: `entityClass`, `entityClassLevel`; `ttl` travels as `entityTtlSec`.
+      .put(`${CHANNELS}/${id}`, {
+        data: {
+          entityClass: 'SupportChannel',
+          entityClassVersion: CLASS_VERSION,
+          entityClassLevel: 'SubKey',
+          entityTtlSec: CREATION_TTL_SEC,
+          payload,
+        },
+      })
+      .matchHeader('content-type', CHANNEL_MEDIA_TYPE)
+      .query(common)
+      .reply(201, { data: { ...created, entityClass: 'SupportChannel', entityClassLevel: 'SubKey' } }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setChannel({
+      id,
+      class: 'SupportChannel',
+      classLevel: 'SubKey',
+      ttl: CREATION_TTL_SEC,
+      data: { classVersion: CLASS_VERSION, payload },
+    });
+
+    assert.strictEqual(res.status, 201, 'creation replies 201');
+    assert.strictEqual(res.data.id, id);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setChannel — upsert without class sends no `entityClass`, so the service creates a Global Channel', async () => {
+    const id = 'JSchannel-73827';
+    const scope = utils
+      .createNock()
+      .put(`${CHANNELS}/${id}`, { data: { entityClassVersion: CLASS_VERSION } })
+      .query(common)
+      .reply(201, { data: channelObject({ id }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setChannel({ id, data: { classVersion: CLASS_VERSION } });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual((res.data as unknown as { entityClass: string }).entityClass, 'Channel');
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setChannel — sends ttl 0 as `entityTtlSec: 0` (falsy value not dropped)', async () => {
+    const id = 'JSchannel-73828';
+    const scope = utils
+      .createNock()
+      .put(`${CHANNELS}/${id}`, { data: { entityClassVersion: CLASS_VERSION, entityTtlSec: 0 } })
+      .query(common)
+      .reply(201, { data: channelObject({ id }) }, JSON_HEADERS);
+
+    await pubnub.dataSync.setChannel({ id, ttl: 0, data: { classVersion: CLASS_VERSION } });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setChannel — forwards ifNoneMatch as an If-None-Match header (create-only)', async () => {
+    const id = 'JSchannel-73829';
+    const scope = utils
+      .createNock()
+      .put(`${CHANNELS}/${id}`)
+      .matchHeader('if-none-match', '*')
+      .query(common)
+      .reply(201, { data: channelObject({ id }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setChannel({ id, ifNoneMatch: '*', data: { classVersion: CLASS_VERSION } });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setChannel — If-None-Match on a live record rejects with the 412 DS-0300 service error', async () => {
+    const id = 'JSchannel-73825';
+    const scope = utils
+      .createNock()
+      .put(`${CHANNELS}/${id}`)
+      .matchHeader('if-none-match', '*')
+      .query(common)
+      .reply(412, preconditionFailedError, { 'content-type': 'application/json' });
+
+    await assert.rejects(
+      () => pubnub.dataSync.setChannel({ id, ifNoneMatch: '*', data: { classVersion: CLASS_VERSION } }),
+      (error: { status: { statusCode: number; errorData?: unknown } }) => {
+        assert.strictEqual(error.status.statusCode, 412, 'precondition failure surfaced without retry');
+        assert.deepStrictEqual(error.status.errorData, preconditionFailedError);
+        return true;
+      },
+    );
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setChannel — sends If-Match and If-None-Match together when both are given', async () => {
+    const id = 'JSchannel-73825';
+    const scope = utils
+      .createNock()
+      .put(`${CHANNELS}/${id}`)
+      .matchHeader('if-match', 'y16jaw')
+      .matchHeader('if-none-match', 'y16qi3')
+      .query(common)
+      .reply(200, { data: channelObject({ id }) }, JSON_HEADERS);
+
+    await pubnub.dataSync.setChannel({
+      id,
+      ifMatchesEtag: 'y16jaw',
+      ifNoneMatch: 'y16qi3',
+      data: { classVersion: CLASS_VERSION },
+    });
+
     assert.strictEqual(scope.isDone(), true);
   });
 
@@ -371,16 +523,38 @@ describe('DataSync Channel Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('getChannels — sends classVersion as `entity_class_version` and defaults limit to 20', async () => {
+  it('getChannels — sends classVersion as `entity_class_version` and omits an unspecified limit', async () => {
     const scope = utils
       .createNock()
-      // `GetChannelsRequest` applies `limit ??= 20` in its constructor, so an omitted limit still
-      // reaches the wire.
       .get(CHANNELS)
-      .query({ ...common, entity_class_version: `${CLASS_VERSION}`, limit: '20' })
+      .query({ ...common, entity_class_version: `${CLASS_VERSION}` })
       .reply(200, { data: listPage1, meta: { has_next: false } }, JSON_HEADERS);
 
     await pubnub.dataSync.getChannels({ classVersion: CLASS_VERSION });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getChannels — sends limit=0 when the caller passes 0', async () => {
+    const scope = utils
+      .createNock()
+      .get(CHANNELS)
+      .query({ ...common, limit: '0' })
+      .reply(200, { data: [], meta: { has_next: false, limit: 0 } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getChannels({ limit: 0 });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getChannels — sends an empty class as `entity_class`', async () => {
+    const scope = utils
+      .createNock()
+      .get(CHANNELS)
+      .query({ ...common, entity_class: '' })
+      .reply(200, { data: [], meta: { has_next: false } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getChannels({ class: '' });
 
     assert.strictEqual(scope.isDone(), true);
   });
@@ -420,6 +594,53 @@ describe('DataSync Channel Endpoints', () => {
   // ------------- Validation (no request sent) -------------
   // --------------------------------------------------------
 
+  it("updateChannel — operations keep the caller's order: test guard runs before the replace it protects", async () => {
+    const id = 'JSchannel-73825';
+    const scope = utils
+      .createNock()
+      // Sent exactly as written. The grouped fields would have put `replace` before `test`.
+      .patch(`${CHANNELS}/${id}`, [
+        { op: 'test', path: '/payload/count', value: 5 },
+        { op: 'replace', path: '/payload/count', value: 6 },
+      ])
+      .matchHeader('content-type', JSON_PATCH_MEDIA_TYPE)
+      .query(common)
+      .reply(200, { data: channelObject({ id, payload: { count: 6 } }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.updateChannel({
+      id,
+      operations: [
+        { op: 'test', path: '/payload/count', value: 5 },
+        { op: 'replace', path: '/payload/count', value: 6 },
+      ],
+    });
+
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual((res.data.payload as Record<string, unknown>).count, 6);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('updateChannel — rejects operations combined with grouped fields, sending no request', async () => {
+    const scope = utils.createNock().patch(`${CHANNELS}/JSchannel-73825`).reply(200, {}, JSON_HEADERS);
+
+    await assert.rejects(
+      () =>
+        pubnub.dataSync.updateChannel({
+          id: 'JSchannel-73825',
+          operations: [{ op: 'remove', path: '/payload/a' }],
+          replace: { '/payload/b': 2 },
+        }),
+      (error: { status: { message: string } }) => {
+        assert.strictEqual(
+          error.status.message,
+          'operations cannot be combined with add, replace, remove, move, copy, or test',
+        );
+        return true;
+      },
+    );
+    assert.strictEqual(scope.isDone(), false, 'no request was sent');
+  });
+
   it('updateChannel — rejects empty add/replace/remove', async () => {
     const scope = utils.createNock().patch(`${CHANNELS}/placeholder`).reply(200, {}, JSON_HEADERS);
 
@@ -428,7 +649,7 @@ describe('DataSync Channel Endpoints', () => {
       (error: { status: { message: string } }) => {
         assert.strictEqual(
           error.status.message,
-          'At least one of add, replace, remove, move, copy, or test must be provided',
+          'At least one of operations, add, replace, remove, move, copy, or test must be provided',
         );
         return true;
       },

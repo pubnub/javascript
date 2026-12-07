@@ -18,6 +18,7 @@ import PubNub from '../../../../src/node/index';
 import utils from '../../../utils';
 import {
   CLASS_VERSION,
+  CREATION_TTL_SEC,
   USER_CURSOR_PAGE_2,
   USER_CURSOR_PAGE_3,
   accessDeniedError,
@@ -28,6 +29,7 @@ import {
   userObject,
   userPayload,
   userSortedDescRows,
+  preconditionFailedError,
 } from './fixtures';
 
 /** Content type the service uses for the user resource, on both requests and responses. */
@@ -139,6 +141,36 @@ describe('DataSync User Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
+  it('createUser — sends ttl as `entityTtlSec` and surfaces the resulting expiresAt', async () => {
+    const id = 'user-40031';
+    const created = userObject({ id, createdAt: '2026-09-07T07:00:00.000000Z', expiresAt: '2026-09-08T07:00:00Z' });
+    const scope = utils
+      .createNock()
+      // The TTL override travels as `entityTtlSec`; the service reports only the derived `expiresAt`.
+      .post(USERS, { data: { id, entityClassVersion: CLASS_VERSION, entityTtlSec: CREATION_TTL_SEC } })
+      .query(common)
+      .reply(201, { data: created }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.createUser({ id, ttl: CREATION_TTL_SEC, data: { classVersion: CLASS_VERSION } });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(res.data.expiresAt, created.expiresAt, 'expiresAt = createdAt + ttl');
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('createUser — sends ttl 0 as `entityTtlSec: 0` (falsy value not dropped)', async () => {
+    const id = 'user-40032';
+    const scope = utils
+      .createNock()
+      .post(USERS, { data: { id, entityClassVersion: CLASS_VERSION, entityTtlSec: 0 } })
+      .query(common)
+      .reply(201, { data: userObject({ id }) }, JSON_HEADERS);
+
+    await pubnub.dataSync.createUser({ id, ttl: 0, data: { classVersion: CLASS_VERSION } });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
   it('getUser — GET reads back', async () => {
     const stored = userObject({ id: 'user-99961', payload: userPayload({ department: 'Engineering' }) });
     const scope = utils
@@ -234,6 +266,53 @@ describe('DataSync User Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
+  it("updateUser — operations keep the caller's order: test guard runs before the replace it protects", async () => {
+    const id = 'user-79435';
+    const scope = utils
+      .createNock()
+      // Sent exactly as written. The grouped fields would have put `replace` before `test`.
+      .patch(`${USERS}/${id}`, [
+        { op: 'test', path: '/payload/count', value: 5 },
+        { op: 'replace', path: '/payload/count', value: 6 },
+      ])
+      .matchHeader('content-type', JSON_PATCH_MEDIA_TYPE)
+      .query(common)
+      .reply(200, { data: userObject({ id, payload: { count: 6 } }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.updateUser({
+      id,
+      operations: [
+        { op: 'test', path: '/payload/count', value: 5 },
+        { op: 'replace', path: '/payload/count', value: 6 },
+      ],
+    });
+
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual((res.data.payload as Record<string, unknown>).count, 6);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('updateUser — rejects operations combined with grouped fields, sending no request', async () => {
+    const scope = utils.createNock().patch(`${USERS}/user-79435`).reply(200, {}, JSON_HEADERS);
+
+    await assert.rejects(
+      () =>
+        pubnub.dataSync.updateUser({
+          id: 'user-79435',
+          operations: [{ op: 'remove', path: '/payload/a' }],
+          replace: { '/payload/b': 2 },
+        }),
+      (error: { status: { message: string } }) => {
+        assert.strictEqual(
+          error.status.message,
+          'operations cannot be combined with add, replace, remove, move, copy, or test',
+        );
+        return true;
+      },
+    );
+    assert.strictEqual(scope.isDone(), false, 'no request was sent');
+  });
+
   it('updateUser — forwards ifMatchesEtag as an If-Match header', async () => {
     const before = userObject({ id: 'user-81905', eTag: 'y2j77p' });
     const scope = utils
@@ -252,7 +331,7 @@ describe('DataSync User Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('setUser — PUT full replace; id in the path, entityClass never in the body', async () => {
+  it('setUser — PUT replace; id in the path, no creation identity in the body when omitted', async () => {
     const id = 'user-79435';
     const payload = { firstName: 'Bianca', lastName: 'Rao', email: 'bianca.rao@acme.test', department: 'Sales' };
     const replaced = userObject({
@@ -264,7 +343,8 @@ describe('DataSync User Endpoints', () => {
     });
     const scope = utils
       .createNock()
-      // `entityClass` is immutable, so a full replace carries only classVersion / status / payload.
+      // No `class` / `classLevel` / `ttl` given: the body carries only classVersion / status / payload,
+      // so a replace makes no identity assertion (exact body match proves the keys are absent).
       .put(`${USERS}/${id}`, { data: { entityClassVersion: CLASS_VERSION, status: 'inactive', payload } })
       .matchHeader('content-type', USER_MEDIA_TYPE)
       .query(common)
@@ -275,9 +355,129 @@ describe('DataSync User Endpoints', () => {
       data: { classVersion: CLASS_VERSION, status: 'inactive', payload },
     });
 
+    assert.strictEqual(res.status, 200, 'replacement replies 200');
     assert.strictEqual(res.data.id, id);
     assert.strictEqual(res.data.status, 'inactive');
     assert.deepStrictEqual(res.data.payload, payload);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setUser upsert creates with a subclass: class/classLevel/ttl go on the wire and 201 is surfaced', async () => {
+    const id = 'user-40022';
+    const created = userObject({ id, entityClass: 'Employee', entityClassLevel: 'SubKey' });
+    const scope = utils
+      .createNock()
+      // Same wire names as POST: `entityClass`, `entityClassLevel`; `ttl` travels as `entityTtlSec`.
+      .put(`${USERS}/${id}`, {
+        data: {
+          entityClass: 'Employee',
+          entityClassVersion: CLASS_VERSION,
+          entityClassLevel: 'SubKey',
+          entityTtlSec: CREATION_TTL_SEC,
+          payload: userPayload(),
+        },
+      })
+      .matchHeader('content-type', USER_MEDIA_TYPE)
+      .query(common)
+      .reply(201, { data: created }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setUser({
+      id,
+      class: 'Employee',
+      classLevel: 'SubKey',
+      ttl: CREATION_TTL_SEC,
+      data: { classVersion: CLASS_VERSION, payload: userPayload() },
+    });
+
+    assert.strictEqual(res.status, 201, 'creation replies 201');
+    assert.strictEqual((res.data as unknown as { entityClass: string }).entityClass, 'Employee');
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setUser — upsert without class sends no `entityClass`, so the service creates a Global User', async () => {
+    const id = 'user-40023';
+    const scope = utils
+      .createNock()
+      .put(`${USERS}/${id}`, { data: { entityClassVersion: CLASS_VERSION, payload: userPayload() } })
+      .query(common)
+      .reply(201, { data: userObject({ id }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setUser({ id, data: { classVersion: CLASS_VERSION, payload: userPayload() } });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(
+      (res.data as unknown as { entityClass: string }).entityClass,
+      'User',
+      'service-applied default class surfaced',
+    );
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setUser — sends ttl 0 as `entityTtlSec: 0` (falsy value not dropped)', async () => {
+    const id = 'user-40024';
+    const scope = utils
+      .createNock()
+      .put(`${USERS}/${id}`, { data: { entityClassVersion: CLASS_VERSION, entityTtlSec: 0 } })
+      .query(common)
+      .reply(201, { data: userObject({ id }) }, JSON_HEADERS);
+
+    await pubnub.dataSync.setUser({ id, ttl: 0, data: { classVersion: CLASS_VERSION } });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setUser — forwards ifNoneMatch as an If-None-Match header (create-only)', async () => {
+    const id = 'user-40025';
+    const scope = utils
+      .createNock()
+      .put(`${USERS}/${id}`)
+      .matchHeader('if-none-match', '*')
+      .query(common)
+      .reply(201, { data: userObject({ id }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setUser({ id, ifNoneMatch: '*', data: { classVersion: CLASS_VERSION } });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setUser — If-None-Match on a live record rejects with the 412 DS-0300 service error', async () => {
+    const id = 'user-79435';
+    const scope = utils
+      .createNock()
+      .put(`${USERS}/${id}`)
+      .matchHeader('if-none-match', '*')
+      .query(common)
+      .reply(412, preconditionFailedError, { 'content-type': 'application/json' });
+
+    await assert.rejects(
+      () => pubnub.dataSync.setUser({ id, ifNoneMatch: '*', data: { classVersion: CLASS_VERSION } }),
+      (error: { status: { statusCode: number; errorData?: unknown } }) => {
+        assert.strictEqual(error.status.statusCode, 412, 'precondition failure surfaced without retry');
+        assert.deepStrictEqual(error.status.errorData, preconditionFailedError);
+        return true;
+      },
+    );
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setUser — sends If-Match and If-None-Match together when both are given', async () => {
+    const id = 'user-79435';
+    const scope = utils
+      .createNock()
+      .put(`${USERS}/${id}`)
+      .matchHeader('if-match', 'y2j3ve')
+      .matchHeader('if-none-match', 'y2j9i1')
+      .query(common)
+      .reply(200, { data: userObject({ id }) }, JSON_HEADERS);
+
+    await pubnub.dataSync.setUser({
+      id,
+      ifMatchesEtag: 'y2j3ve',
+      ifNoneMatch: 'y2j9i1',
+      data: { classVersion: CLASS_VERSION },
+    });
+
     assert.strictEqual(scope.isDone(), true);
   });
 
@@ -346,7 +546,7 @@ describe('DataSync User Endpoints', () => {
   // --------------------------------------------------------
   // ------------------ List / page / query -----------------
   // --------------------------------------------------------
-  // `/users` takes no `entity_class` parameter — the class is implied by the endpoint.
+  // `class` is optional. When the caller supplies it, including `''`, it is sent as `entity_class`.
 
   it('getUsers — sends limit and returns the list envelope', async () => {
     const scope = utils
@@ -372,17 +572,59 @@ describe('DataSync User Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('getUsers — defaults limit to 20 when the caller omits it', async () => {
+  it('getUsers — omits limit when the caller omits it', async () => {
     const scope = utils
       .createNock()
-      // `GetUsersRequest` applies `limit ??= 20` in its constructor, so an omitted limit still
-      // reaches the wire.
       .get(USERS)
-      .query({ ...common, limit: '20' })
+      .query({ ...common })
       .reply(200, { data: userListPage1, meta: { has_next: false } }, JSON_HEADERS);
 
     await pubnub.dataSync.getUsers({});
 
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getUsers — sends limit=0 when the caller passes 0', async () => {
+    const scope = utils
+      .createNock()
+      .get(USERS)
+      .query({ ...common, limit: '0' })
+      .reply(200, { data: [], meta: { has_next: false, limit: 0 } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getUsers({ limit: 0 });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getUsers — sends an empty class as `entity_class`', async () => {
+    const scope = utils
+      .createNock()
+      .get(USERS)
+      .query({ ...common, entity_class: '' })
+      .reply(200, { data: [], meta: { has_next: false } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getUsers({ class: '' });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getUsers — surfaces a service 400 `errors[]` envelope on `status.errorData`', async () => {
+    const badRequest = { errors: [{ errorCode: 'DS-0004', message: 'Invalid limit' }] };
+    const scope = utils
+      .createNock()
+      .get(USERS)
+      .query({ ...common, limit: '0' })
+      .reply(400, badRequest, { 'content-type': 'application/json' });
+
+    await assert.rejects(
+      () => pubnub.dataSync.getUsers({ limit: 0 }),
+      (error: { message: string; status: { statusCode: number; errorData?: unknown } }) => {
+        assert.strictEqual(error.status.statusCode, 400);
+        assert.strictEqual(error.message, 'REST API request processing error, check status for details');
+        assert.deepStrictEqual(error.status.errorData, badRequest);
+        return true;
+      },
+    );
     assert.strictEqual(scope.isDone(), true);
   });
 
@@ -519,7 +761,7 @@ describe('DataSync User Endpoints', () => {
       (error: { status: { message: string } }) => {
         assert.strictEqual(
           error.status.message,
-          'At least one of add, replace, remove, move, copy, or test must be provided',
+          'At least one of operations, add, replace, remove, move, copy, or test must be provided',
         );
         return true;
       },

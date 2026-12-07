@@ -2,6 +2,7 @@
  * Update Relationship REST API module.
  *
  * Partial update via JSON Patch (RFC 6902).
+ * Pass `operations` to send an ordered list exactly as written. The grouped fields keep a fixed order.
  * Accepts `add` and `replace` (JSON Pointer key-value pairs), `remove`
  * (JSON Pointer paths), `move` and `copy` (`{ from, path }` JSON Pointer pairs),
  * and `test` (JSON Pointer key-value pairs) and converts them to JSON Patch
@@ -15,7 +16,7 @@ import { TransportResponse } from '../../../types/transport-response';
 import { AbstractRequest } from '../../../components/request';
 import RequestOperation from '../../../constants/operations';
 import * as DataSync from '../../../types/api/data-sync';
-import { toJsonPatchOperations } from '../../../types/api/data-sync';
+import { toJsonPatchOperations, validateJsonPatchInput } from '../../../types/api/data-sync';
 import { KeySet } from '../../../types/api';
 import { encodeString } from '../../../utils';
 
@@ -62,15 +63,7 @@ export class UpdateRelationshipRequest<Response extends DataSync.UpdateRelations
   validate(): string | undefined {
     if (!this.parameters.id) return 'Relationship id cannot be empty';
 
-    const { add, replace, remove, move, copy, test } = this.parameters;
-    const hasAdd = add && Object.keys(add).length > 0;
-    const hasReplace = replace && Object.keys(replace).length > 0;
-    const hasRemove = remove && remove.length > 0;
-    const hasMove = move && move.length > 0;
-    const hasCopy = copy && copy.length > 0;
-    const hasTest = test && Object.keys(test).length > 0;
-    if (!hasAdd && !hasReplace && !hasRemove && !hasMove && !hasCopy && !hasTest)
-      return 'At least one of add, replace, remove, move, copy, or test must be provided';
+    return validateJsonPatchInput(this.parameters);
   }
 
   protected get headers(): Record<string, string> | undefined {
@@ -94,9 +87,9 @@ export class UpdateRelationshipRequest<Response extends DataSync.UpdateRelations
   }
 
   protected get body(): ArrayBuffer | string | undefined {
-    const { add, replace, remove, move, copy, test } = this.parameters;
+    const { add, replace, remove, move, copy, test, operations } = this.parameters;
 
-    const jsonPatchOps = toJsonPatchOperations({ add, replace, remove, move, copy, test });
+    const jsonPatchOps = toJsonPatchOperations({ add, replace, remove, move, copy, test, operations });
     return JSON.stringify(jsonPatchOps);
   }
 }
