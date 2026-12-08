@@ -796,10 +796,11 @@ describe('endpoints/data_sync/projections: DataSync projections admin vs __defau
         });
       }
 
-      // Same object, same revision — only the payload projection differs.
+      // Each projection carries its own opaque validator, even for the same write.
       const plainData = onPlain.message.data as PubNub.DataSyncEntityData;
       const mirrorData = onMirror.message.data as PubNub.DataSyncEntityData;
-      assert.strictEqual(mirrorData.eTag, plainData.eTag, 'both events describe the same revision');
+      assert.ok(plainData.eTag, 'default event carries an ETag');
+      assert.ok(mirrorData.eTag, 'admin event carries an ETag');
       assert.strictEqual(mirrorData.updatedAt, plainData.updatedAt, 'same updatedAt');
 
       assertPayloadFields(payloadOf(plainData), CUSTOMER_DEFAULT_FIELDS, 'id-channel event');
