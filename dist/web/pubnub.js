@@ -3801,7 +3801,7 @@
 	 * @internal
 	 */
 	const setDefaults$1 = (configuration) => {
-	    var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q;
+	    var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r;
 	    // Copy configuration.
 	    const configurationCopy = Object.assign({}, configuration);
 	    (_a = configurationCopy.ssl) !== null && _a !== void 0 ? _a : (configurationCopy.ssl = USE_SSL);
@@ -3844,10 +3844,20 @@
 	            delete configurationCopy.presenceTimeout;
 	        }
 	    }
+	    // An explicitly set heartbeat interval (including `0`) takes precedence over the derived one.
 	    if (configurationCopy.presenceTimeout !== undefined)
-	        configurationCopy.heartbeatInterval = configurationCopy.presenceTimeout / 2 - 1;
+	        (_r = configurationCopy.heartbeatInterval) !== null && _r !== void 0 ? _r : (configurationCopy.heartbeatInterval = configurationCopy.presenceTimeout / 2 - 1);
 	    else
 	        configurationCopy.presenceTimeout = PRESENCE_TIMEOUT;
+	    if (configurationCopy.heartbeatInterval !== undefined &&
+	        configurationCopy.heartbeatInterval > 0 &&
+	        configurationCopy.heartbeatInterval >= (configurationCopy.presenceTimeout * 2) / 3) {
+	        // eslint-disable-next-line no-console
+	        console.warn(`WARNING: Recommended heartbeat interval is less than two thirds of presence timeout (less than ` +
+	            `${Math.round(((configurationCopy.presenceTimeout * 2) / 3) * 100) / 100} seconds for presence timeout of ` +
+	            `${configurationCopy.presenceTimeout} seconds). Current heartbeat interval: ` +
+	            `${configurationCopy.heartbeatInterval} seconds.`);
+	    }
 	    // Apply extended configuration defaults.
 	    let announceSuccessfulHeartbeats = ANNOUNCE_HEARTBEAT_SUCCESS;
 	    let announceFailedHeartbeats = ANNOUNCE_HEARTBEAT_FAILURE;
@@ -15548,8 +15558,11 @@
 	                case 'copy':
 	                    ops.push({ op: operation.op, from: operation.from, path: operation.path });
 	                    break;
-	                default:
+	                case 'add':
+	                case 'replace':
+	                case 'test':
 	                    ops.push({ op: operation.op, path: operation.path, value: operation.value });
+	                    break;
 	            }
 	        }
 	        return ops;

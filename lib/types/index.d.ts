@@ -2843,13 +2843,18 @@ declare namespace PubNub {
     /**
      * How long the server will consider the client alive for presence.The value is in seconds.
      *
+     * When set and {@link heartbeatInterval} isn't set, the heartbeat interval defaults to `presenceTimeout / 2 - 1`.
+     *
      * @default `300`
      */
     presenceTimeout?: number;
     /**
      * How often the client will announce itself to server. The value is in seconds.
      *
-     * @default `not set`
+     * An explicitly set value is used as-is, even when {@link presenceTimeout} is set. Keep it below two thirds of
+     * {@link presenceTimeout} (the SDK warns otherwise). `0` disables heartbeats.
+     *
+     * @default `not set` (`presenceTimeout / 2 - 1` when {@link presenceTimeout} is set)
      */
     heartbeatInterval?: number;
     /**
