@@ -2,6 +2,7 @@
 /* eslint no-console: 0, object-shorthand: 0 */
 
 import assert from 'assert';
+import sinon from 'sinon';
 import PubNub from '../../../src/node/index';
 import { PrivateClientConfiguration } from '../../../src/core/interfaces/configuration';
 
@@ -103,6 +104,59 @@ describe('components/config', () => {
       });
       assert.equal((pubnub.configuration as PrivateClientConfiguration).getPresenceTimeout(), 30);
       assert.equal((pubnub.configuration as PrivateClientConfiguration).getHeartbeatInterval(), 30 / 2 - 1);
+    });
+
+    describe('explicit heartbeatInterval with presenceTimeout', () => {
+      let warnStub: sinon.SinonStub;
+
+      beforeEach(() => {
+        warnStub = sinon.stub(console, 'warn');
+      });
+
+      afterEach(() => {
+        warnStub.restore();
+      });
+
+      const create = (configuration: { presenceTimeout?: number; heartbeatInterval?: number }) =>
+        new PubNub({ subscribeKey: 'mySubKey', publishKey: 'myPublishKey', userId: 'myUUID', ...configuration })
+          .configuration as PrivateClientConfiguration;
+
+      it('keeps the explicit heartbeatInterval', () => {
+        const configuration = create({ presenceTimeout: 30, heartbeatInterval: 5 });
+        assert.equal(configuration.getPresenceTimeout(), 30);
+        assert.equal(configuration.getHeartbeatInterval(), 5);
+        assert(warnStub.notCalled);
+      });
+
+      it('keeps an explicit heartbeatInterval of 0', () => {
+        const configuration = create({ presenceTimeout: 30, heartbeatInterval: 0 });
+        assert.equal(configuration.getHeartbeatInterval(), 0);
+        assert(warnStub.notCalled);
+      });
+
+      it('keeps but warns about heartbeatInterval at or above two thirds of presenceTimeout', () => {
+        const configuration = create({ presenceTimeout: 30, heartbeatInterval: 25 });
+        assert.equal(configuration.getHeartbeatInterval(), 25);
+        assert(warnStub.calledOnce);
+        assert.equal(
+          warnStub.firstCall.args[0],
+          'WARNING: Recommended heartbeat interval is less than two thirds of presence timeout (less than 20 seconds ' +
+            'for presence timeout of 30 seconds). Current heartbeat interval: 25 seconds.',
+        );
+      });
+
+      it('warns against the default presenceTimeout when only heartbeatInterval is set', () => {
+        const configuration = create({ heartbeatInterval: 250 });
+        assert.equal(configuration.getPresenceTimeout(), 300);
+        assert.equal(configuration.getHeartbeatInterval(), 250);
+        assert(warnStub.calledOnce);
+      });
+
+      it('does not warn for the derived heartbeatInterval', () => {
+        const configuration = create({ presenceTimeout: 30 });
+        assert.equal(configuration.getHeartbeatInterval(), 14);
+        assert(warnStub.notCalled);
+      });
     });
   });
 });
