@@ -3110,9 +3110,9 @@ declare namespace PubNub {
      * - `set presence state`
      * - `here now`
      * - `where now`
-     * - `leave`
      *
-     * **Note:** `heartbeat` isn't part of this group. Use {@link Endpoint.PresenceHeartbeat} to control its retry.
+     * **Note:** `heartbeat` and `leave` aren't part of this group. Use {@link Endpoint.PresenceHeartbeat} and
+     * {@link Endpoint.PresenceLeave} to control their retry.
      */
     Presence = 'PresenceEndpoint',
     /**
@@ -3122,6 +3122,16 @@ declare namespace PubNub {
      * - `heartbeat`
      */
     PresenceHeartbeat = 'PresenceHeartbeatEndpoint',
+    /**
+     * The endpoint to announce that `user_id` left channels and channel groups.
+     *
+     * This is related to the following functionality:
+     * - `leave` (sent on `unsubscribe`)
+     *
+     * **Note:** With the event engine, a `leave` that is waiting for a retry is cancelled for channels and groups on
+     * which presence is announced again (subscribed again) before it is sent.
+     */
+    PresenceLeave = 'PresenceLeaveEndpoint',
     /**
      * The endpoint to access and manage files in channel-specific storage.
      *

@@ -4366,6 +4366,14 @@
 	 * @internal
 	 */
 	const HEARTBEAT_PATH = /^\/v2\/presence\/sub-key\/[^/]+\/channel\/[^/]*\/heartbeat$/;
+	/**
+	 * Presence leave request path.
+	 *
+	 * Matched strictly for the same reason as {@link HEARTBEAT_PATH}.
+	 *
+	 * @internal
+	 */
+	const LEAVE_PATH = /^\/v2\/presence\/sub-key\/[^/]+\/channel\/[^/]*\/leave$/;
 	// --------------------------------------------------------
 	// ------------------------ Types -------------------------
 	// --------------------------------------------------------
@@ -4406,9 +4414,9 @@
 	     * - `set presence state`
 	     * - `here now`
 	     * - `where now`
-	     * - `leave`
 	     *
-	     * **Note:** `heartbeat` isn't part of this group. Use {@link Endpoint.PresenceHeartbeat} to control its retry.
+	     * **Note:** `heartbeat` and `leave` aren't part of this group. Use {@link Endpoint.PresenceHeartbeat} and
+	     * {@link Endpoint.PresenceLeave} to control their retry.
 	     */
 	    Endpoint["Presence"] = "PresenceEndpoint";
 	    /**
@@ -4418,6 +4426,16 @@
 	     * - `heartbeat`
 	     */
 	    Endpoint["PresenceHeartbeat"] = "PresenceHeartbeatEndpoint";
+	    /**
+	     * The endpoint to announce that `user_id` left channels and channel groups.
+	     *
+	     * This is related to the following functionality:
+	     * - `leave` (sent on `unsubscribe`)
+	     *
+	     * **Note:** With the event engine, a `leave` that is waiting for a retry is cancelled for channels and groups on
+	     * which presence is announced again (subscribed again) before it is sent.
+	     */
+	    Endpoint["PresenceLeave"] = "PresenceLeaveEndpoint";
 	    /**
 	     * The endpoint to access and manage files in channel-specific storage.
 	     *
@@ -4613,6 +4631,8 @@
 	        endpoint = Endpoint.MessageSend;
 	    else if (HEARTBEAT_PATH.test(req.path))
 	        endpoint = Endpoint.PresenceHeartbeat;
+	    else if (LEAVE_PATH.test(req.path))
+	        endpoint = Endpoint.PresenceLeave;
 	    else if (req.path.startsWith('/v2/presence'))
 	        endpoint = Endpoint.Presence;
 	    else if (req.path.startsWith('/v2/history') || req.path.startsWith('/v3/history'))
@@ -4842,7 +4862,7 @@
 	    var _a, _b, _c, _d;
 	    // Set the default retry policy for subscribing (if new subscribe logic not used).
 	    if (!base.retryConfiguration && base.enableEventEngine) {
-	        // Only `Endpoint.Subscribe` and `Endpoint.PresenceHeartbeat` are retried by default.
+	        // Only `Endpoint.Subscribe`, `Endpoint.PresenceHeartbeat` and `Endpoint.PresenceLeave` are retried by default.
 	        base.retryConfiguration = RetryPolicy.ExponentialRetryPolicy({
 	            minimumDelay: 2,
 	            maximumDelay: 150,
@@ -8670,10 +8690,21 @@
 	 * @internal
 	 */
 	class PresenceEventEngineDispatcher extends Dispatcher {
-	    constructor(engine, dependencies) {
-	        super(dependencies, dependencies.config.logger());
+	    constructor(engine, presenceDependencies) {
+	        super(presenceDependencies, presenceDependencies.config.logger());
+	        this.presenceDependencies = presenceDependencies;
+	        /**
+	         * `leave` requests which haven't completed yet.
+	         *
+	         * With retries, a `leave` can still be waiting when the user subscribes to the same channels again. The newer
+	         * heartbeat supersedes it for those channels (see {@link supersedeLeaves}), so a stale `leave` can't mark the user
+	         * offline while it is subscribed.
+	         */
+	        this.pendingLeaves = new Set();
 	        this.on(heartbeat.type, asyncHandler((payload_1, abortSignal_1, _a) => __awaiter(this, [payload_1, abortSignal_1, _a], void 0, function* (payload, abortSignal, { heartbeat, presenceState, config }) {
 	            abortSignal.throwIfAborted();
+	            // This heartbeat announces presence on its channels and groups: a `leave` for them is stale now.
+	            this.supersedeLeaves(payload.channels, payload.groups);
 	            try {
 	                const result = yield heartbeat(Object.assign(Object.assign({ abortSignal: abortSignal, channels: payload.channels, channelGroups: payload.groups }, (config.maintainPresenceState && { state: presenceState })), { heartbeat: config.presenceTimeout }));
 	                engine.transition(heartbeatSuccess(200));
@@ -8686,16 +8717,9 @@
 	                }
 	            }
 	        })));
-	        this.on(leave.type, asyncHandler((payload_1, _1, _a) => __awaiter(this, [payload_1, _1, _a], void 0, function* (payload, _, { leave, config }) {
-	            if (!config.suppressLeaveEvents) {
-	                try {
-	                    leave({
-	                        channels: payload.channels,
-	                        channelGroups: payload.groups,
-	                    });
-	                }
-	                catch (e) { }
-	            }
+	        this.on(leave.type, asyncHandler((payload_1, _1, _a) => __awaiter(this, [payload_1, _1, _a], void 0, function* (payload, _, { config }) {
+	            if (!config.suppressLeaveEvents)
+	                this.sendLeave(payload.channels, payload.groups);
 	        })));
 	        this.on(wait.type, asyncHandler((_1, abortSignal_1, _a) => __awaiter(this, [_1, abortSignal_1, _a], void 0, function* (_, abortSignal, { heartbeatDelay }) {
 	            const { cancelDelay, promise } = heartbeatDelay();
@@ -8714,6 +8738,59 @@
 	                emitStatus(Object.assign(Object.assign({}, payload), { error: false, operation: RequestOperation$1.PNHeartbeatOperation, category: StatusCategory$1.PNAcknowledgmentCategory }));
 	            }
 	        })));
+	    }
+	    /**
+	     * Send `leave` and track it until it completes.
+	     *
+	     * @param channels - List of channels which should be left.
+	     * @param groups - List of channel groups which should be left.
+	     */
+	    sendLeave(channels, groups) {
+	        if (channels.length === 0 && groups.length === 0)
+	            return;
+	        const pendingLeave = { channels, groups, abortSignal: new AbortSignal() };
+	        this.pendingLeaves.add(pendingLeave);
+	        try {
+	            this.presenceDependencies.leave({ channels, channelGroups: groups, abortSignal: pendingLeave.abortSignal }, () => this.pendingLeaves.delete(pendingLeave));
+	        }
+	        catch (_) {
+	            this.pendingLeaves.delete(pendingLeave);
+	        }
+	    }
+	    /**
+	     * Cancel the part of not completed `leave` requests which targets channels and groups that are used again.
+	     *
+	     * A `leave` which also targets other channels or groups is replaced by a `leave` for only those, so they still get
+	     * `leave` instead of `timeout`.
+	     *
+	     * **Note:** A `leave` attempt that already is on the wire can't be taken back: cancelling it only drops its outcome.
+	     *
+	     * @param channels - List of channels on which presence is announced.
+	     * @param groups - List of channel groups on which presence is announced.
+	     */
+	    supersedeLeaves(channels, groups) {
+	        if (this.pendingLeaves.size === 0 || (channels.length === 0 && groups.length === 0))
+	            return;
+	        for (const pendingLeave of [...this.pendingLeaves]) {
+	            const remainingChannels = pendingLeave.channels.filter((channel) => !channels.includes(channel));
+	            const remainingGroups = pendingLeave.groups.filter((group) => !groups.includes(group));
+	            if (remainingChannels.length === pendingLeave.channels.length &&
+	                remainingGroups.length === pendingLeave.groups.length)
+	                continue;
+	            this.presenceDependencies.config.logger().debug('PresenceEventEngine', () => ({
+	                messageType: 'object',
+	                message: {
+	                    channels: pendingLeave.channels,
+	                    groups: pendingLeave.groups,
+	                    remainingChannels,
+	                    remainingGroups,
+	                },
+	                details: 'Cancel superseded leave request:',
+	            }));
+	            this.pendingLeaves.delete(pendingLeave);
+	            pendingLeave.abortSignal.abort();
+	            this.sendLeave(remainingChannels, remainingGroups);
+	        }
 	    }
 	}
 
@@ -11414,7 +11491,8 @@
 	 */
 	class PresenceLeaveRequest extends AbstractRequest {
 	    constructor(parameters) {
-	        super();
+	        // Cancellable, so a `leave` that is waiting for a retry can be dropped when presence is announced again.
+	        super({ cancellable: true });
 	        this.parameters = parameters;
 	        if (this.parameters.channelGroups)
 	            this.parameters.channelGroups = Array.from(new Set(this.parameters.channelGroups));
@@ -18134,13 +18212,14 @@
 	                                    }));
 	                                    return this.heartbeat(parameters, callback);
 	                                },
-	                                leave: (parameters) => {
+	                                leave: (parameters, callback) => {
 	                                    this.logger.trace('PresenceEventEngine', () => ({
 	                                        messageType: 'object',
 	                                        message: Object.assign({}, parameters),
 	                                        details: 'Leave with parameters:',
+	                                        ignoredKeys: ['abortSignal'],
 	                                    }));
-	                                    this.makeUnsubscribe(parameters, () => { });
+	                                    this.makeUnsubscribe(parameters, callback);
 	                                },
 	                                heartbeatDelay: () => {
 	                                    let cancelDelay = () => { };
@@ -19305,7 +19384,23 @@
 	                    statusCode: 200,
 	                });
 	            }
-	            this.sendRequest(new PresenceLeaveRequest({ channels, channelGroups, keySet: this._configuration.keySet }), callback);
+	            const request = new PresenceLeaveRequest({ channels, channelGroups, keySet: this._configuration.keySet });
+	            const { abortSignal } = parameters;
+	            // Cancelling `leave` before it has been scheduled: nothing to send.
+	            if (abortSignal === null || abortSignal === void 0 ? void 0 : abortSignal.aborted) {
+	                return callback({
+	                    error: true,
+	                    operation: RequestOperation$1.PNUnsubscribeOperation,
+	                    category: StatusCategory$1.PNCancelledCategory,
+	                    statusCode: 0,
+	                });
+	            }
+	            const abortUnsubscribe = abortSignal === null || abortSignal === void 0 ? void 0 : abortSignal.subscribe(() => request.abort('Cancel superseded leave request'));
+	            this.sendRequest(request, (status) => {
+	                if (abortUnsubscribe)
+	                    abortUnsubscribe();
+	                callback(status);
+	            });
 	        }
 	    }
 	    /**
