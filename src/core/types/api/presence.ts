@@ -139,6 +139,18 @@ export type PresenceHeartbeatResponse = Record<string, unknown>;
 
 // region Get Presence State
 /**
+ * Cancelable presence leave request parameters.
+ *
+ * @internal
+ */
+export type CancelablePresenceLeaveParameters = PresenceLeaveParameters & {
+  /**
+   * Request termination signal.
+   */
+  abortSignal?: AbortSignal;
+};
+
+/**
  * Presence leave parameters.
  */
 export type PresenceLeaveParameters = {

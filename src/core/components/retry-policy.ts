@@ -25,6 +25,15 @@ const NON_RETRIABLE_STATUS_CODES = [404, 409, 412];
  */
 const HEARTBEAT_PATH = /^\/v2\/presence\/sub-key\/[^/]+\/channel\/[^/]*\/heartbeat$/;
 
+/**
+ * Presence leave request path.
+ *
+ * Matched strictly for the same reason as {@link HEARTBEAT_PATH}.
+ *
+ * @internal
+ */
+const LEAVE_PATH = /^\/v2\/presence\/sub-key\/[^/]+\/channel\/[^/]*\/leave$/;
+
 // --------------------------------------------------------
 // ------------------------ Types -------------------------
 // --------------------------------------------------------
@@ -68,9 +77,9 @@ export enum Endpoint {
    * - `set presence state`
    * - `here now`
    * - `where now`
-   * - `leave`
    *
-   * **Note:** `heartbeat` isn't part of this group. Use {@link Endpoint.PresenceHeartbeat} to control its retry.
+   * **Note:** `heartbeat` and `leave` aren't part of this group. Use {@link Endpoint.PresenceHeartbeat} and
+   * {@link Endpoint.PresenceLeave} to control their retry.
    */
   Presence = 'PresenceEndpoint',
 
@@ -81,6 +90,17 @@ export enum Endpoint {
    * - `heartbeat`
    */
   PresenceHeartbeat = 'PresenceHeartbeatEndpoint',
+
+  /**
+   * The endpoint to announce that `user_id` left channels and channel groups.
+   *
+   * This is related to the following functionality:
+   * - `leave` (sent on `unsubscribe`)
+   *
+   * **Note:** With the event engine, a `leave` that is waiting for a retry is cancelled for channels and groups on
+   * which presence is announced again (subscribed again) before it is sent.
+   */
+  PresenceLeave = 'PresenceLeaveEndpoint',
 
   /**
    * The endpoint to access and manage files in channel-specific storage.
@@ -391,6 +411,7 @@ const endpointFromRequest = (req: TransportRequest) => {
   if (req.path.startsWith('/v2/subscribe')) endpoint = Endpoint.Subscribe;
   else if (req.path.startsWith('/publish/') || req.path.startsWith('/signal/')) endpoint = Endpoint.MessageSend;
   else if (HEARTBEAT_PATH.test(req.path)) endpoint = Endpoint.PresenceHeartbeat;
+  else if (LEAVE_PATH.test(req.path)) endpoint = Endpoint.PresenceLeave;
   else if (req.path.startsWith('/v2/presence')) endpoint = Endpoint.Presence;
   else if (req.path.startsWith('/v2/history') || req.path.startsWith('/v3/history')) endpoint = Endpoint.MessageStorage;
   else if (req.path.startsWith('/v1/message-actions/')) endpoint = Endpoint.MessageReactions;

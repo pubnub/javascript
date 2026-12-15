@@ -496,14 +496,15 @@ export class PubNubCore<
 
                   return this.heartbeat(parameters, callback);
                 },
-                leave: (parameters) => {
+                leave: (parameters, callback) => {
                   this.logger.trace('PresenceEventEngine', () => ({
                     messageType: 'object',
                     message: { ...parameters },
                     details: 'Leave with parameters:',
+                    ignoredKeys: ['abortSignal'],
                   }));
 
-                  this.makeUnsubscribe(parameters, () => {});
+                  this.makeUnsubscribe(parameters, callback);
                 },
                 heartbeatDelay: () => {
                   let cancelDelay = () => {};
@@ -1909,7 +1910,7 @@ export class PubNubCore<
    * @param parameters - Request configuration parameters.
    * @param callback - Request completion handler callback.
    */
-  private makeUnsubscribe(parameters: Presence.PresenceLeaveParameters, callback: StatusCallback): void {
+  private makeUnsubscribe(parameters: Presence.CancelablePresenceLeaveParameters, callback: StatusCallback): void {
     if (process.env.PRESENCE_MODULE !== 'disabled') {
       // Filtering out presence channels and groups.
       let { channels, channelGroups } = parameters;
@@ -1930,10 +1931,25 @@ export class PubNubCore<
         });
       }
 
-      this.sendRequest(
-        new PresenceLeaveRequest({ channels, channelGroups, keySet: this._configuration.keySet }),
-        callback,
-      );
+      const request = new PresenceLeaveRequest({ channels, channelGroups, keySet: this._configuration.keySet });
+      const { abortSignal } = parameters;
+
+      // Cancelling `leave` before it has been scheduled: nothing to send.
+      if (abortSignal?.aborted) {
+        return callback({
+          error: true,
+          operation: RequestOperation.PNUnsubscribeOperation,
+          category: StatusCategory.PNCancelledCategory,
+          statusCode: 0,
+        });
+      }
+
+      const abortUnsubscribe = abortSignal?.subscribe(() => request.abort('Cancel superseded leave request'));
+
+      this.sendRequest(request, (status) => {
+        if (abortUnsubscribe) abortUnsubscribe();
+        callback(status);
+      });
     } else throw new Error('Unsubscription error: presence module disabled');
   }
 

@@ -59,7 +59,8 @@ type ServiceResponse = {
  */
 export class PresenceLeaveRequest extends AbstractRequest<Presence.PresenceLeaveResponse, ServiceResponse> {
   constructor(private readonly parameters: RequestParameters) {
-    super();
+    // Cancellable, so a `leave` that is waiting for a retry can be dropped when presence is announced again.
+    super({ cancellable: true });
 
     if (this.parameters.channelGroups)
       this.parameters.channelGroups = Array.from(new Set(this.parameters.channelGroups));
