@@ -3329,6 +3329,10 @@
 	            return this.configuration.transport.makeSendable(req);
 	        this.configuration.logger.debug('SubscriptionWorkerMiddleware', 'Process request with SharedWorker transport.');
 	        let controller;
+	        let callbacks;
+	        // `send-request` is posted only after the async access token parse completes.
+	        let sendRequestPosted = false;
+	        let canceledBeforeSend = false;
 	        const sendRequestEvent = {
 	            type: 'send-request',
 	            clientIdentifier: this.configuration.clientIdentifier,
@@ -3339,6 +3343,21 @@
 	        if (req.cancellable) {
 	            controller = {
 	                abort: () => {
+	                    if (canceledBeforeSend)
+	                        return;
+	                    // Cancellation can run synchronously before `send-request` is posted. A `cancel-request` posted now would
+	                    // reach the worker first and be ignored, so the request would still be sent. Drop it locally instead.
+	                    if (!sendRequestPosted) {
+	                        canceledBeforeSend = true;
+	                        if (callbacks && this.callbacks.get(req.identifier) === callbacks)
+	                            this.callbacks.delete(req.identifier);
+	                        if (callbacks) {
+	                            const error = new Error('Aborted');
+	                            error.name = 'AbortError';
+	                            callbacks.reject(PubNubAPIError.create(error));
+	                        }
+	                        return;
+	                    }
 	                    const cancelRequest = {
 	                        type: 'cancel-request',
 	                        clientIdentifier: this.configuration.clientIdentifier,
@@ -3355,11 +3374,17 @@
 	            new Promise((resolve, reject) => {
 	                // Associate Promise resolution / reject with a request identifier for future usage in
 	                //  the `onmessage ` handler block to return results.
-	                this.callbacks.set(req.identifier, { resolve, reject });
+	                callbacks = { resolve, reject };
+	                this.callbacks.set(req.identifier, callbacks);
 	                // Trigger request processing by Service Worker.
 	                this.parsedAccessTokenForRequest(req)
 	                    .then((accessToken) => (sendRequestEvent.preProcessedToken = accessToken))
-	                    .then(() => this.scheduleEventPost(sendRequestEvent));
+	                    .then(() => {
+	                    if (canceledBeforeSend)
+	                        return;
+	                    sendRequestPosted = true;
+	                    this.scheduleEventPost(sendRequestEvent);
+	                });
 	            }),
 	            controller,
 	        ];
@@ -7042,7 +7067,8 @@
 	         * Abort signal for the latest heartbeat request.
 	         *
 	         * Aborting it also cancels a heartbeat retry that is still waiting, so a retry can't announce presence after the
-	         * heartbeat loop stopped or channels were removed.
+	         * heartbeat loop stopped or channels were removed. It is cleared when the request completes, so a non-null value
+	         * means a heartbeat is still in flight or waiting for a retry.
 	         */
 	        this.heartbeatAbortSignal = null;
 	        /**
@@ -7187,9 +7213,9 @@
 	                actualChannelGroups.add(group);
 	            }
 	        });
-	        // A pending heartbeat (or its retry) still targets removed channels. Cancel it before `leave` is sent.
-	        if (heartbeatTargetsChanged)
-	            this.abortHeartbeat();
+	        // A pending heartbeat (or its retry) still targets removed channels. Cancel it before `leave` is sent and replace
+	        // it for the remaining channels below, so they aren't left without a presence refresh until the next interval tick.
+	        const heartbeatPending = heartbeatTargetsChanged && this.abortHeartbeat();
 	        // There is no need to unsubscribe to empty list of data sources.
 	        if (actualChannels.size === 0 && actualChannelGroups.size === 0)
 	            return;
@@ -7228,6 +7254,9 @@
 	                    lastTimetoken }));
 	            });
 	        }
+	        if (heartbeatPending &&
+	            (Object.keys(this.heartbeatChannels).length > 0 || Object.keys(this.heartbeatChannelGroups).length > 0))
+	            this.restartHeartbeatTimer();
 	    }
 	    unsubscribeAll(isOffline = false) {
 	        this.disconnectedWhileHandledEvent = true;
@@ -7450,14 +7479,33 @@
 	        this.heartbeatTimer = null;
 	    }
 	    /**
+	     * Send a heartbeat now and restart the heartbeat interval from this moment.
+	     *
+	     * Replaces a heartbeat that was cancelled before it succeeded (still in flight or waiting for a retry). The heartbeat
+	     * is sent even with smart heartbeat, because the cancelled one never refreshed presence.
+	     *
+	     * @internal
+	     */
+	    restartHeartbeatTimer() {
+	        this.stopHeartbeatTimer();
+	        const heartbeatInterval = this.configuration.getHeartbeatInterval();
+	        if (!heartbeatInterval || heartbeatInterval === 0)
+	            return;
+	        this.sendHeartbeat();
+	        this.heartbeatTimer = setInterval(() => this.sendHeartbeat(), heartbeatInterval * 1000);
+	    }
+	    /**
 	     * Cancel the latest heartbeat request, including a retry that is still waiting.
+	     *
+	     * @returns `true` if a heartbeat that hadn't completed yet (in flight or waiting for a retry) has been cancelled.
 	     */
 	    abortHeartbeat() {
 	        if (!this.heartbeatAbortSignal)
-	            return;
+	            return false;
 	        const abortSignal = this.heartbeatAbortSignal;
 	        this.heartbeatAbortSignal = null;
 	        abortSignal.abort();
+	        return true;
 	    }
 	    /**
 	     * Send heartbeat request.
@@ -15634,8 +15682,11 @@
 	                case 'copy':
 	                    ops.push({ op: operation.op, from: operation.from, path: operation.path });
 	                    break;
-	                default:
+	                case 'add':
+	                case 'replace':
+	                case 'test':
 	                    ops.push({ op: operation.op, path: operation.path, value: operation.value });
+	                    break;
 	            }
 	        }
 	        return ops;
