@@ -18,6 +18,7 @@ types and realtime behavior, so small behavior changes can break them.
 - `.agents/hooks/post-edit-format.sh` runs `eslint --fix` (includes prettier) on `src/` and prettier on `test/`, but `.claude/settings.json` doesn't register it as a PostToolUse hook yet, so edits aren't auto-formatted: run `npm run lint`. The gitleaks secret scan runs in `.pre-commit-config.yaml` and, on PRs, `.github/workflows/pre-commit.yml`.
 
 ## Layout
+- DataSync live provisioning accepts legacy payload-only and effective class-property responses; extra native descriptors do not trigger replacements, while payload drift and projection assignment changes still do.
 - `src/core/`: shared public API. `pubnub-common.ts` (PubNubCore), `endpoints/` (one `AbstractRequest` subclass per REST call), `components/`, `types/api/`
 - `src/event-engine/`: subscribe/presence state machines, on by default. `enableEventEngine: false` uses `core/components/subscription-manager.ts` instead
 - `src/transport/`: platform transports. `middleware.ts` owns auth, signatures and request retries; `subscription-worker/` is the browser SharedWorker
