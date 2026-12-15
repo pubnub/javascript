@@ -11,17 +11,6 @@ import * as DataSync from '../../../types/api/data-sync';
 import { KeySet, Query } from '../../../types/api';
 
 // --------------------------------------------------------
-// ----------------------- Defaults -----------------------
-// --------------------------------------------------------
-// region Defaults
-
-/**
- * Default number of items per page.
- */
-const DEFAULT_LIMIT = 20;
-// endregion
-
-// --------------------------------------------------------
 // ------------------------ Types -------------------------
 // --------------------------------------------------------
 // region Types
@@ -48,9 +37,6 @@ export class GetEntitiesRequest<Response extends DataSync.GetEntitiesResponse> e
 > {
   constructor(private readonly parameters: RequestParameters) {
     super();
-
-    // Apply defaults.
-    parameters.limit ??= DEFAULT_LIMIT;
   }
 
   operation(): RequestOperation {
@@ -81,7 +67,7 @@ export class GetEntitiesRequest<Response extends DataSync.GetEntitiesResponse> e
       ...(classVersion !== undefined ? { entity_class_version: `${classVersion}` } : {}),
       ...(classLevel ? { entity_class_level: classLevel } : {}),
       ...(cursor ? { cursor } : {}),
-      ...(limit ? { limit: `${limit}` } : {}),
+      ...(limit !== undefined ? { limit: `${limit}` } : {}),
       ...(filter ? { filter } : {}),
       ...(filterFast ? { filter_fast: filterFast } : {}),
       ...(sorting.length ? { sort: sorting } : {}),

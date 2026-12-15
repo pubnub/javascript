@@ -1,7 +1,8 @@
 /**
  * Set Membership REST API module.
  *
- * Full resource replacement via PUT.
+ * Create or replace (upsert) via PUT: creates the membership when no live record exists at the
+ * path ID (HTTP 201), otherwise replaces it (HTTP 200). The class is always Global `Membership`.
  *
  * @internal
  */
@@ -55,9 +56,9 @@ export class SetMembershipRequest<Response extends DataSync.SetMembershipRespons
   }
 
   validate(): string | undefined {
+    // `userId` / `channelId` are optional: only creation needs them, and the service decides
+    // whether the PUT creates or replaces.
     if (!this.parameters.id) return 'Membership id cannot be empty';
-    if (!this.parameters.userId) return 'User id cannot be empty';
-    if (!this.parameters.channelId) return 'Channel id cannot be empty';
     if (!this.parameters.data) return 'Membership data cannot be empty';
     if (!this.parameters.data.classVersion) return 'Membership class version cannot be empty';
   }
@@ -66,6 +67,7 @@ export class SetMembershipRequest<Response extends DataSync.SetMembershipRespons
     let headers = super.headers ?? {};
 
     if (this.parameters.ifMatchesEtag) headers = { ...headers, 'If-Match': this.parameters.ifMatchesEtag };
+    if (this.parameters.ifNoneMatch) headers = { ...headers, 'If-None-Match': this.parameters.ifNoneMatch };
 
     return {
       ...headers,
@@ -87,8 +89,8 @@ export class SetMembershipRequest<Response extends DataSync.SetMembershipRespons
 
     return JSON.stringify({
       data: {
-        userId,
-        channelId,
+        ...(userId !== undefined ? { userId } : {}),
+        ...(channelId !== undefined ? { channelId } : {}),
         relationshipClassVersion: data.classVersion,
         ...(data.status !== undefined ? { status: data.status } : {}),
         ...(data.payload !== undefined ? { payload: data.payload } : {}),

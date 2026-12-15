@@ -37,6 +37,7 @@ import {
   relationshipsOfEntityA,
   relationshipsOfEntityB,
   relationshipNotFoundError,
+  preconditionFailedError,
 } from './fixtures';
 
 /** Content type the service uses for the relationship resource, on both requests and responses. */
@@ -272,7 +273,7 @@ describe('DataSync Relationship Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('setRelationship — PUT full replace; body carries no `id` and no `relationshipClass`', async () => {
+  it('setRelationship PUT replace participants no `id` and no `relationshipClass` when omitted', async () => {
     const before = relationshipObject({
       id: 'requested-by-40771',
       createdAt: '2026-09-07T08:09:22.030338Z',
@@ -294,8 +295,8 @@ describe('DataSync Relationship Endpoints', () => {
     });
     const scope = utils
       .createNock()
-      // `id` lives in the path and the class is immutable, so neither appears in the body — but both
-      // endpoints and `relationshipClassVersion` are still required on a full replace.
+      // `id` lives in the path and no `class` was given, so neither appears in the body. The supplied
+      // participants travel as identity assertions alongside the required `relationshipClassVersion`.
       .put(`${RELATIONSHIPS}/${before.id}`, {
         data: {
           entityAId: before.entityAId,
@@ -319,6 +320,61 @@ describe('DataSync Relationship Endpoints', () => {
     assert.strictEqual(res.data.id, before.id);
     assert.strictEqual(res.data.status, 'inactive');
     assert.strictEqual(res.data.relationshipClass, RELATIONSHIP_CLASS_REQUESTED_BY, 'class survives a full replace');
+    assert.deepStrictEqual(res.data.payload, payload);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setRelationship upsert creates class goes on the wire as `relationshipClass` and 201 is surfaced', async () => {
+    const id = 'requested-by-40772';
+    const entityAId = 'customer-81535';
+    const entityBId = 'loanquote-96330';
+    const created = relationshipObject({ id, entityAId, entityBId });
+    const scope = utils
+      .createNock()
+      // Same wire names as POST. There is no relationship class level, so no level key is sent.
+      .put(`${RELATIONSHIPS}/${id}`, {
+        data: {
+          entityAId,
+          entityBId,
+          relationshipClass: RELATIONSHIP_CLASS_REQUESTED_BY,
+          relationshipClassVersion: CLASS_VERSION,
+          payload: relationshipPayload(),
+        },
+      })
+      .matchHeader('content-type', RELATIONSHIP_MEDIA_TYPE)
+      .query(common)
+      .reply(201, { data: created }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setRelationship({
+      id,
+      class: RELATIONSHIP_CLASS_REQUESTED_BY,
+      entityAId,
+      entityBId,
+      data: { classVersion: CLASS_VERSION, payload: relationshipPayload() },
+    });
+
+    assert.strictEqual(res.status, 201, 'creation replies 201');
+    assert.strictEqual(res.data.relationshipClass, RELATIONSHIP_CLASS_REQUESTED_BY);
+    assert.strictEqual(res.data.entityAId, entityAId);
+    assert.strictEqual(res.data.entityBId, entityBId);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setRelationship — mutable-only replace: participants may be omitted and are left out of the body', async () => {
+    const id = 'requested-by-40771';
+    const payload = { linkedAt: '2026-09-02T00:00:00.000Z' };
+    const scope = utils
+      .createNock()
+      .put(`${RELATIONSHIPS}/${id}`, { data: { relationshipClassVersion: CLASS_VERSION, status: 'active', payload } })
+      .query(common)
+      .reply(200, { data: relationshipObject({ id, payload }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setRelationship({
+      id,
+      data: { classVersion: CLASS_VERSION, status: 'active', payload },
+    });
+
+    assert.strictEqual(res.status, 200, 'replacement replies 200');
     assert.deepStrictEqual(res.data.payload, payload);
     assert.strictEqual(scope.isDone(), true);
   });
@@ -402,6 +458,48 @@ describe('DataSync Relationship Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
+  it('setRelationship — forwards ifNoneMatch as an If-None-Match header (create-only)', async () => {
+    const id = 'requested-by-40773';
+    const scope = utils
+      .createNock()
+      .put(`${RELATIONSHIPS}/${id}`)
+      .matchHeader('if-none-match', '*')
+      .query(common)
+      .reply(201, { data: relationshipObject({ id }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.setRelationship({
+      id,
+      ifNoneMatch: '*',
+      class: RELATIONSHIP_CLASS_REQUESTED_BY,
+      entityAId: 'customer-20648',
+      entityBId: 'loanquote-23500',
+      data: { classVersion: CLASS_VERSION },
+    });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('setRelationship — If-None-Match on a live record rejects with the 412 DS-0300 service error', async () => {
+    const id = 'requested-by-40771';
+    const scope = utils
+      .createNock()
+      .put(`${RELATIONSHIPS}/${id}`)
+      .matchHeader('if-none-match', '*')
+      .query(common)
+      .reply(412, preconditionFailedError, { 'content-type': 'application/json' });
+
+    await assert.rejects(
+      () => pubnub.dataSync.setRelationship({ id, ifNoneMatch: '*', data: { classVersion: CLASS_VERSION } }),
+      (error: { status: { statusCode: number; errorData?: unknown } }) => {
+        assert.strictEqual(error.status.statusCode, 412, 'precondition failure surfaced without retry');
+        assert.deepStrictEqual(error.status.errorData, preconditionFailedError);
+        return true;
+      },
+    );
+    assert.strictEqual(scope.isDone(), true);
+  });
+
   it('removeRelationship — forwards ifMatchesEtag as an If-Match header', async () => {
     const before = relationshipObject({ id: 'requested-by-68584', eTag: 'y3rgxi' });
     const scope = utils
@@ -444,16 +542,50 @@ describe('DataSync Relationship Endpoints', () => {
     assert.strictEqual(scope.isDone(), true);
   });
 
-  it('getRelationships — defaults limit to 20 when the caller omits it', async () => {
+  it('getRelationships — omits limit when the caller omits it', async () => {
     const scope = utils
       .createNock()
-      // `GetRelationshipsRequest` applies `limit ??= 20` in its constructor, so an omitted limit still
-      // reaches the wire.
       .get(RELATIONSHIPS)
-      .query({ ...common, relationship_class: RELATIONSHIP_CLASS_REQUESTED_BY, limit: '20' })
-      .reply(200, { data: relationshipClassRows, meta: { has_next: false, limit: 20 } }, JSON_HEADERS);
+      .query({ ...common, relationship_class: RELATIONSHIP_CLASS_REQUESTED_BY })
+      .reply(200, { data: relationshipClassRows, meta: { has_next: false } }, JSON_HEADERS);
 
     await pubnub.dataSync.getRelationships({ class: RELATIONSHIP_CLASS_REQUESTED_BY });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getRelationships — sends limit=0 when the caller passes 0', async () => {
+    const scope = utils
+      .createNock()
+      .get(RELATIONSHIPS)
+      .query({ ...common, relationship_class: RELATIONSHIP_CLASS_REQUESTED_BY, limit: '0' })
+      .reply(200, { data: [], meta: { has_next: false, limit: 0 } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getRelationships({ class: RELATIONSHIP_CLASS_REQUESTED_BY, limit: 0 });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getRelationships — sends an empty entityAId as `entity_a_id`', async () => {
+    const scope = utils
+      .createNock()
+      .get(RELATIONSHIPS)
+      .query({ ...common, relationship_class: RELATIONSHIP_CLASS_REQUESTED_BY, entity_a_id: '' })
+      .reply(200, { data: [], meta: { has_next: false } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getRelationships({ class: RELATIONSHIP_CLASS_REQUESTED_BY, entityAId: '' });
+
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('getRelationships — sends an empty entityBId as `entity_b_id`', async () => {
+    const scope = utils
+      .createNock()
+      .get(RELATIONSHIPS)
+      .query({ ...common, relationship_class: RELATIONSHIP_CLASS_REQUESTED_BY, entity_b_id: '' })
+      .reply(200, { data: [], meta: { has_next: false } }, JSON_HEADERS);
+
+    await pubnub.dataSync.getRelationships({ class: RELATIONSHIP_CLASS_REQUESTED_BY, entityBId: '' });
 
     assert.strictEqual(scope.isDone(), true);
   });
@@ -550,7 +682,6 @@ describe('DataSync Relationship Endpoints', () => {
         relationship_class_version: `${CLASS_VERSION}`,
         entity_a_id: entityAId,
         entity_b_id: entityBId,
-        limit: '20',
       })
       .reply(
         200,
@@ -752,6 +883,53 @@ describe('DataSync Relationship Endpoints', () => {
     assert.strictEqual(scope.isDone(), false, 'no request was sent');
   });
 
+  it("updateRelationship - keep the caller's order: test guard runs before the replace it protects", async () => {
+    const id = 'requested-by-40771';
+    const scope = utils
+      .createNock()
+      // Sent exactly as written. The grouped fields would have put `replace` before `test`.
+      .patch(`${RELATIONSHIPS}/${id}`, [
+        { op: 'test', path: '/payload/count', value: 5 },
+        { op: 'replace', path: '/payload/count', value: 6 },
+      ])
+      .matchHeader('content-type', JSON_PATCH_MEDIA_TYPE)
+      .query(common)
+      .reply(200, { data: relationshipObject({ id, payload: { count: 6 } }) }, JSON_HEADERS);
+
+    const res = await pubnub.dataSync.updateRelationship({
+      id,
+      operations: [
+        { op: 'test', path: '/payload/count', value: 5 },
+        { op: 'replace', path: '/payload/count', value: 6 },
+      ],
+    });
+
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual((res.data.payload as Record<string, unknown>).count, 6);
+    assert.strictEqual(scope.isDone(), true);
+  });
+
+  it('updateRelationship — rejects operations combined with grouped fields, sending no request', async () => {
+    const scope = utils.createNock().patch(`${RELATIONSHIPS}/requested-by-40771`).reply(200, {}, JSON_HEADERS);
+
+    await assert.rejects(
+      () =>
+        pubnub.dataSync.updateRelationship({
+          id: 'requested-by-40771',
+          operations: [{ op: 'remove', path: '/payload/a' }],
+          replace: { '/payload/b': 2 },
+        }),
+      (error: { status: { message: string } }) => {
+        assert.strictEqual(
+          error.status.message,
+          'operations cannot be combined with add, replace, remove, move, copy, or test',
+        );
+        return true;
+      },
+    );
+    assert.strictEqual(scope.isDone(), false, 'no request was sent');
+  });
+
   it('updateRelationship — rejects empty add/replace/remove', async () => {
     const scope = utils.createNock().patch(`${RELATIONSHIPS}/placeholder`).reply(200, {}, JSON_HEADERS);
 
@@ -760,7 +938,7 @@ describe('DataSync Relationship Endpoints', () => {
       (error: { status: { message: string } }) => {
         assert.strictEqual(
           error.status.message,
-          'At least one of add, replace, remove, move, copy, or test must be provided',
+          'At least one of operations, add, replace, remove, move, copy, or test must be provided',
         );
         return true;
       },

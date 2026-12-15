@@ -11,17 +11,6 @@ import * as DataSync from '../../../types/api/data-sync';
 import { KeySet, Query } from '../../../types/api';
 
 // --------------------------------------------------------
-// ----------------------- Defaults -----------------------
-// --------------------------------------------------------
-// region Defaults
-
-/**
- * Default number of items per page.
- */
-const DEFAULT_LIMIT = 20;
-// endregion
-
-// --------------------------------------------------------
 // ------------------------ Types -------------------------
 // --------------------------------------------------------
 // region Types
@@ -48,9 +37,6 @@ export class GetRelationshipsRequest<Response extends DataSync.GetRelationshipsR
 > {
   constructor(private readonly parameters: RequestParameters) {
     super();
-
-    // Apply defaults.
-    parameters.limit ??= DEFAULT_LIMIT;
   }
 
   operation(): RequestOperation {
@@ -89,10 +75,10 @@ export class GetRelationshipsRequest<Response extends DataSync.GetRelationshipsR
     return {
       relationship_class: relationshipClass,
       ...(classVersion !== undefined ? { relationship_class_version: `${classVersion}` } : {}),
-      ...(entityAId ? { entity_a_id: entityAId } : {}),
-      ...(entityBId ? { entity_b_id: entityBId } : {}),
+      ...(entityAId !== undefined ? { entity_a_id: entityAId } : {}),
+      ...(entityBId !== undefined ? { entity_b_id: entityBId } : {}),
       ...(cursor ? { cursor } : {}),
-      ...(limit ? { limit: `${limit}` } : {}),
+      ...(limit !== undefined ? { limit: `${limit}` } : {}),
       ...(filter ? { filter } : {}),
       ...(filterFast ? { filter_fast: filterFast } : {}),
       ...(sorting.length ? { sort: sorting } : {}),

@@ -160,11 +160,17 @@ describe('DataSync list endpoints pagination', () => {
         assert.strictEqual(query?.limit, '2');
       });
 
-      it(`${name} omits \`cursor\` on the first page and defaults \`limit\` to 20`, () => {
+      it(`${name} omits \`cursor\` and \`limit\` when the caller omits them`, () => {
         const query = request().request().queryParameters;
 
         assert.strictEqual('cursor' in (query ?? {}), false, 'no cursor key for the first page');
-        assert.strictEqual(query?.limit, '20');
+        assert.strictEqual('limit' in (query ?? {}), false, 'no default limit is injected');
+      });
+
+      it(`${name} sends \`limit=0\` when the caller passes 0`, () => {
+        const query = request({ limit: 0 }).request().queryParameters;
+
+        assert.strictEqual(query?.limit, '0');
       });
     });
   });

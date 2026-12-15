@@ -1,7 +1,8 @@
 /**
  * Set User REST API module.
  *
- * Full resource replacement via PUT.
+ * Create or replace (upsert) via PUT: creates the user when no live record exists at the path ID
+ * (HTTP 201), otherwise replaces it (HTTP 200). An omitted class creates a Global `User`.
  *
  * @internal
  */
@@ -62,6 +63,7 @@ export class SetUserRequest<Response extends DataSync.SetUserResponse> extends A
     let headers = super.headers ?? {};
 
     if (this.parameters.ifMatchesEtag) headers = { ...headers, 'If-Match': this.parameters.ifMatchesEtag };
+    if (this.parameters.ifNoneMatch) headers = { ...headers, 'If-None-Match': this.parameters.ifNoneMatch };
 
     return {
       ...headers,
@@ -79,11 +81,14 @@ export class SetUserRequest<Response extends DataSync.SetUserResponse> extends A
   }
 
   protected get body(): ArrayBuffer | string | undefined {
-    const { data } = this.parameters;
+    const { class: entityClass, classLevel, ttl, data } = this.parameters;
 
     return JSON.stringify({
       data: {
+        ...(entityClass !== undefined ? { entityClass } : {}),
         entityClassVersion: data.classVersion,
+        ...(classLevel !== undefined ? { entityClassLevel: classLevel } : {}),
+        ...(ttl !== undefined ? { entityTtlSec: ttl } : {}),
         ...(data.status !== undefined ? { status: data.status } : {}),
         ...(data.payload !== undefined ? { payload: data.payload } : {}),
       },

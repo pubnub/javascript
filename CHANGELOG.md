@@ -1,3 +1,13 @@
+## v14.1.0
+December 03 2026
+
+#### Added
+- DataSync set operations are upserts now. added support for optional ttl parameter.
+- Add optional `operations` to updateEntity/User/Channel/Membership/Relationship. Sent exactly as written, Reject `operations` mixed with grouped fields, and validate each operation.
+
+#### Fixed
+- Treat 412 as non-retriable in retry policy.
+
 ## v14.0.1
 November 24 2026
 

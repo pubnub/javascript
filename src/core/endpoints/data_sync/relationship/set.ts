@@ -1,7 +1,8 @@
 /**
  * Set Relationship REST API module.
  *
- * Full resource replacement via PUT.
+ * Create or replace (upsert) via PUT: creates the relationship when no live record exists at the
+ * path ID (HTTP 201), otherwise replaces it (HTTP 200).
  *
  * @internal
  */
@@ -55,9 +56,9 @@ export class SetRelationshipRequest<Response extends DataSync.SetRelationshipRes
   }
 
   validate(): string | undefined {
+    // `class` / `entityAId` / `entityBId` are optional: only creation needs them, and the service
+    // decides whether the PUT creates or replaces.
     if (!this.parameters.id) return 'Relationship id cannot be empty';
-    if (!this.parameters.entityAId) return 'Entity A id cannot be empty';
-    if (!this.parameters.entityBId) return 'Entity B id cannot be empty';
     if (!this.parameters.data) return 'Relationship data cannot be empty';
     if (!this.parameters.data.classVersion) return 'Relationship class version cannot be empty';
   }
@@ -66,6 +67,7 @@ export class SetRelationshipRequest<Response extends DataSync.SetRelationshipRes
     let headers = super.headers ?? {};
 
     if (this.parameters.ifMatchesEtag) headers = { ...headers, 'If-Match': this.parameters.ifMatchesEtag };
+    if (this.parameters.ifNoneMatch) headers = { ...headers, 'If-None-Match': this.parameters.ifNoneMatch };
 
     return {
       ...headers,
@@ -83,12 +85,13 @@ export class SetRelationshipRequest<Response extends DataSync.SetRelationshipRes
   }
 
   protected get body(): ArrayBuffer | string | undefined {
-    const { entityAId, entityBId, data } = this.parameters;
+    const { class: relationshipClass, entityAId, entityBId, data } = this.parameters;
 
     return JSON.stringify({
       data: {
-        entityAId,
-        entityBId,
+        ...(entityAId !== undefined ? { entityAId } : {}),
+        ...(entityBId !== undefined ? { entityBId } : {}),
+        ...(relationshipClass !== undefined ? { relationshipClass } : {}),
         relationshipClassVersion: data.classVersion,
         ...(data.status !== undefined ? { status: data.status } : {}),
         ...(data.payload !== undefined ? { payload: data.payload } : {}),

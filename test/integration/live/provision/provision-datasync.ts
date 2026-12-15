@@ -81,13 +81,37 @@ async function request(
   return { status: response.status, json };
 }
 
-/** Subset comparison: every key in `desired` must match in `actual`. Arrays compare element by element. */
+/** Subset comparison; properties tolerate extra native descriptors, other arrays retain exact membership. */
 function differences(actual: Json | undefined, desired: Json, where: string): string[] {
   if (Array.isArray(desired)) {
     if (!Array.isArray(actual)) return [`${where}: expected an array, found ${JSON.stringify(actual)}`];
     const out: string[] = [];
-    if (actual.length !== desired.length)
-      out.push(`${where}: expected ${desired.length} item(s), found ${actual.length}`);
+    // Effective class responses include native descriptors absent from older responses.
+    // Ignore only those additions: unexpected payload properties still indicate drift.
+    const comparable =
+      where === 'properties'
+        ? actual.filter(
+            (item) =>
+              !(
+                typeof item === 'object' &&
+                item !== null &&
+                !Array.isArray(item) &&
+                typeof item.path === 'string' &&
+                !desired.some(
+                  (expected) =>
+                    typeof expected === 'object' &&
+                    expected !== null &&
+                    !Array.isArray(expected) &&
+                    expected.name === item.name,
+                ) &&
+                item.path.startsWith('/') &&
+                item.path !== '/payload' &&
+                !item.path.startsWith('/payload/')
+              ),
+          )
+        : actual;
+    if (comparable.length !== desired.length)
+      out.push(`${where}: expected ${desired.length} item(s), found ${comparable.length}`);
     desired.forEach((item, i) => {
       const named = typeof item === 'object' && item !== null && 'name' in item;
       const label = named ? `${where}[${(item as Obj).name}]` : `${where}[${i}]`;
