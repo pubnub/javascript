@@ -775,7 +775,7 @@ describe('EventEngine', () => {
       }
     });
 
-    it('should not retry a failed leave under the default policy', async () => {
+    it('should retry a failed leave under the default policy', async () => {
       const client = defaultPolicyClient();
       let heartbeats = 0;
       let leaves = 0;
@@ -796,7 +796,8 @@ describe('EventEngine', () => {
         .query(true)
         .reply(() => {
           leaves += 1;
-          return [500, ''];
+          if (leaves === 1) return [500, ''];
+          return [200, '{"status":200,"message":"OK","service":"Presence"}', { 'content-type': 'text/javascript' }];
         });
 
       try {
@@ -804,6 +805,51 @@ describe('EventEngine', () => {
           presenceEngine(client).join({ channels: ['retry-channel'] });
           await waitFor(() => heartbeats === 1, 'first heartbeat');
 
+          presenceEngine(client).leave({ channels: ['retry-channel'] });
+          await waitFor(() => leaves === 2, 'leave retry');
+          await sleep(100);
+
+          expect(leaves).to.equal(2);
+        });
+      } finally {
+        client.destroy(true);
+      }
+    });
+
+    it('should not retry a failed leave when Endpoint.PresenceLeave is excluded', async () => {
+      const client = new PubNub({
+        subscribeKey: 'demo',
+        publishKey: 'demo',
+        userId: 'heartbeat-retry-user',
+        enableEventEngine: true,
+        heartbeatInterval: 60,
+        retryConfiguration: PubNub.LinearRetryPolicy({
+          delay: 2,
+          maximumRetry: 2,
+          excluded: [PubNub.Endpoint.PresenceLeave],
+        }),
+      });
+      let leaves = 0;
+
+      utils
+        .createNock()
+        .persist()
+        .get(/\/v2\/presence\/sub-key\/demo\/channel\/.+\/heartbeat$/)
+        .query(true)
+        .reply(200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' });
+      utils
+        .createNock()
+        .persist()
+        .get(/\/v2\/presence\/sub-key\/demo\/channel\/.+\/leave$/)
+        .query(true)
+        .reply(() => {
+          leaves += 1;
+          return [500, ''];
+        });
+
+      try {
+        await withFastRetries(async () => {
+          presenceEngine(client).join({ channels: ['retry-channel'] });
           presenceEngine(client).leave({ channels: ['retry-channel'] });
           await waitFor(() => leaves === 1, 'leave');
           await sleep(100);
@@ -879,6 +925,196 @@ describe('EventEngine', () => {
       } finally {
         client.destroy(true);
       }
+    });
+
+    /**
+     * A `leave` that is waiting for a retry must not reach the service after a newer heartbeat announced presence on
+     * the same channels (user subscribed again while the leave was failing).
+     */
+    describe('leave retry superseded by a newer heartbeat', () => {
+      /**
+       * Client which retries `leave` and `heartbeat` (subscribe is excluded so the hanging long-poll stays quiet).
+       */
+      function leaveRetryingClient() {
+        return new PubNub({
+          subscribeKey: 'demo',
+          publishKey: 'demo',
+          userId: 'leave-retry-user',
+          enableEventEngine: true,
+          heartbeatInterval: 60,
+          retryConfiguration: PubNub.LinearRetryPolicy({
+            delay: 2,
+            maximumRetry: 2,
+            excluded: [PubNub.Endpoint.Subscribe, PubNub.Endpoint.MessageSend],
+          }),
+        });
+      }
+
+      /**
+       * Heartbeat and `leave` fail while `offline()` is `true`.
+       */
+      function mockLeaveTraffic(offline: () => boolean) {
+        const leaves: string[] = [];
+        const heartbeats: string[] = [];
+
+        utils
+          .createNock()
+          .persist()
+          .get(/\/v2\/presence\/sub-key\/demo\/channel\/.+\/heartbeat$/)
+          .query(true)
+          .reply((uri) => {
+            heartbeats.push(decodeURIComponent(uri));
+            if (offline()) return [500, ''];
+            return [200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' }];
+          });
+        utils
+          .createNock()
+          .persist()
+          .get(/\/v2\/presence\/sub-key\/demo\/channel\/.+\/leave$/)
+          .query(true)
+          .reply((uri) => {
+            leaves.push(decodeURIComponent(uri));
+            if (offline()) return [500, ''];
+            return [200, '{"status":200,"message":"OK","service":"Presence"}', { 'content-type': 'text/javascript' }];
+          });
+        // Keep the long-poll pending: subscribe traffic is not what is being tested.
+        utils
+          .createNock()
+          .persist()
+          .get(/\/v2\/subscribe\//)
+          .query(true)
+          .delay(10000)
+          .reply(200, '{"t":{"t":"1","r":1},"m":[]}', { 'content-type': 'text/javascript' });
+
+        const leavesFor = (channels: string) => leaves.filter((uri) => uri.includes(`/channel/${channels}/leave`));
+        const heartbeatsFor = (channels: string) =>
+          heartbeats.filter((uri) => uri.includes(`/channel/${channels}/heartbeat`));
+
+        return { leaves, heartbeats, leavesFor, heartbeatsFor };
+      }
+
+      it('should not send a retried leave for a channel subscribed again', async () => {
+        const client = leaveRetryingClient();
+        let offline = false;
+        const traffic = mockLeaveTraffic(() => offline);
+
+        try {
+          await withRetryCapture(async (retryCallbacks) => {
+            client.subscribe({ channels: ['room'] });
+            await waitFor(() => traffic.heartbeatsFor('room').length === 1, 'initial heartbeat');
+
+            offline = true;
+            client.unsubscribe({ channels: ['room'] });
+            await waitForRetry(retryCallbacks);
+            expect(traffic.leavesFor('room')).to.have.lengthOf(1);
+
+            // Subscribed again while the leave waits for its retry. The new heartbeat succeeds (network is back), so
+            // there is no heartbeat in flight anymore when the leave retry timer fires.
+            offline = false;
+            client.subscribe({ channels: ['room'] });
+            await waitFor(() => traffic.heartbeatsFor('room').length === 2, 'heartbeat after resubscribe');
+
+            retryCallbacks.forEach((retry) => retry());
+            await sleep(50);
+
+            expect(traffic.leavesFor('room')).to.have.lengthOf(1);
+          });
+        } finally {
+          client.destroy(true);
+        }
+      });
+
+      it('should not send a retried leave when the newer heartbeat is retried too', async () => {
+        const client = leaveRetryingClient();
+        let offline = false;
+        const traffic = mockLeaveTraffic(() => offline);
+
+        try {
+          await withRetryCapture(async (retryCallbacks) => {
+            client.subscribe({ channels: ['room'] });
+            await waitFor(() => traffic.heartbeatsFor('room').length === 1, 'initial heartbeat');
+
+            // Network outage: `leave` fails and waits for a retry, then the user subscribes again (still offline),
+            // so the new heartbeat fails and waits for a retry as well.
+            offline = true;
+            client.unsubscribe({ channels: ['room'] });
+            await waitForRetry(retryCallbacks);
+            client.subscribe({ channels: ['room'] });
+            await waitFor(() => retryCallbacks.length === 2, 'heartbeat retry');
+            expect(traffic.leavesFor('room')).to.have.lengthOf(1);
+            expect(traffic.heartbeatsFor('room')).to.have.lengthOf(2);
+
+            // Network is back: both retry timers fire, the leave first.
+            offline = false;
+            retryCallbacks.forEach((retry) => retry());
+            await waitFor(() => traffic.heartbeatsFor('room').length === 3, 'heartbeat retry request');
+            await sleep(50);
+
+            expect(traffic.leavesFor('room')).to.have.lengthOf(1);
+          });
+        } finally {
+          client.destroy(true);
+        }
+      });
+
+      it('should still send leave for channels which were not subscribed again', async () => {
+        const client = leaveRetryingClient();
+        let offline = false;
+        const traffic = mockLeaveTraffic(() => offline);
+
+        try {
+          await withRetryCapture(async (retryCallbacks) => {
+            client.subscribe({ channels: ['keep', 'drop'] });
+            await waitFor(() => traffic.heartbeats.length === 1, 'initial heartbeat');
+
+            offline = true;
+            client.unsubscribe({ channels: ['keep', 'drop'] });
+            await waitForRetry(retryCallbacks);
+            expect(traffic.leavesFor('drop,keep')).to.have.lengthOf(1);
+
+            offline = false;
+            client.subscribe({ channels: ['keep'] });
+            await waitFor(() => traffic.heartbeatsFor('keep').length === 1, 'heartbeat after resubscribe');
+            await waitFor(() => traffic.leavesFor('drop').length === 1, 'leave for the remaining channel');
+
+            retryCallbacks.forEach((retry) => retry());
+            await sleep(50);
+
+            // The original `drop,keep` leave is not retried, and `keep` never gets a leave.
+            expect(traffic.leavesFor('drop,keep')).to.have.lengthOf(1);
+            expect(traffic.leavesFor('keep')).to.have.lengthOf(0);
+            expect(traffic.leavesFor('drop')).to.have.lengthOf(1);
+          });
+        } finally {
+          client.destroy(true);
+        }
+      });
+
+      it('should retry leave when a newer heartbeat does not overlap it', async () => {
+        const client = leaveRetryingClient();
+        let offline = false;
+        const traffic = mockLeaveTraffic(() => offline);
+
+        try {
+          await withRetryCapture(async (retryCallbacks) => {
+            client.subscribe({ channels: ['stay', 'room'] });
+            await waitFor(() => traffic.heartbeats.length === 1, 'initial heartbeat');
+
+            offline = true;
+            client.unsubscribe({ channels: ['room'] });
+            await waitForRetry(retryCallbacks);
+
+            offline = false;
+            client.subscribe({ channels: ['other'] });
+            await waitFor(() => traffic.heartbeatsFor('stay,other').length === 1, 'heartbeat after subscribe');
+
+            retryCallbacks.forEach((retry) => retry());
+            await waitFor(() => traffic.leavesFor('room').length === 2, 'leave retry');
+          });
+        } finally {
+          client.destroy(true);
+        }
+      });
     });
   });
 });

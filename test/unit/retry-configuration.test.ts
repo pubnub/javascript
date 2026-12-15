@@ -73,11 +73,14 @@ describe('retry configuration', () => {
     });
   });
 
-  describe('presence heartbeat endpoint group', () => {
+  describe('presence heartbeat and leave endpoint groups', () => {
     const presencePaths = {
       heartbeat: '/v2/presence/sub-key/demo/channel/ch1,ch2/heartbeat',
       groupsOnlyHeartbeat: '/v2/presence/sub-key/demo/channel/,/heartbeat',
       leave: '/v2/presence/sub-key/demo/channel/ch1/leave',
+      groupsOnlyLeave: '/v2/presence/sub-key/demo/channel/,/leave',
+      hereNowForLeaveChannel: '/v2/presence/sub-key/demo/channel/leave',
+      getStateForLeaveUser: '/v2/presence/sub-key/demo/channel/ch1/uuid/leave',
       setState: '/v2/presence/sub-key/demo/channel/ch1/uuid/user/data',
       getState: '/v2/presence/sub-key/demo/channel/ch1/uuid/user',
       getStateForHeartbeatUser: '/v2/presence/sub-key/demo/channel/ch1/uuid/heartbeat',
@@ -87,6 +90,7 @@ describe('retry configuration', () => {
       whereNow: '/v2/presence/sub-key/demo/uuid/user',
     };
     const heartbeatPaths = ['heartbeat', 'groupsOnlyHeartbeat'];
+    const leavePaths = ['leave', 'groupsOnlyLeave'];
     const subscribePath = '/v2/subscribe/demo/ch1/0';
     const serverError: TransportResponse = { url: '', status: 500, headers: {}, body: undefined };
 
@@ -94,13 +98,13 @@ describe('retry configuration', () => {
     const retries = (policy: RequestRetryPolicy, path: string) =>
       policy.shouldRetry(request(path), serverError, undefined, 1);
 
-    it('retries only heartbeat when Endpoint.Presence is excluded', () => {
+    it('retries only heartbeat and leave when Endpoint.Presence is excluded', () => {
       const policy = RetryPolicy.LinearRetryPolicy({ delay: 2, maximumRetry: 3, excluded: [Endpoint.Presence] });
 
       Object.entries(presencePaths).forEach(([name, path]) => {
         assert.strictEqual(
           retries(policy, path),
-          heartbeatPaths.includes(name),
+          heartbeatPaths.includes(name) || leavePaths.includes(name),
           `unexpected retry decision for ${name}`,
         );
       });
@@ -123,7 +127,15 @@ describe('retry configuration', () => {
       });
     });
 
-    it('default event engine policy retries subscribe and heartbeat only', () => {
+    it('retries every presence call except leave when Endpoint.PresenceLeave is excluded', () => {
+      const policy = RetryPolicy.LinearRetryPolicy({ delay: 2, maximumRetry: 3, excluded: [Endpoint.PresenceLeave] });
+
+      Object.entries(presencePaths).forEach(([name, path]) => {
+        assert.strictEqual(retries(policy, path), !leavePaths.includes(name), `unexpected retry decision for ${name}`);
+      });
+    });
+
+    it('default event engine policy retries subscribe, heartbeat and leave only', () => {
       const pubnub = new PubNub({ ...basePubNubConfig, enableEventEngine: true });
       // @ts-expect-error Access the policy installed by `makeConfiguration`.
       const policy: RequestRetryPolicy = pubnub._configuration.retryConfiguration;
@@ -133,7 +145,7 @@ describe('retry configuration', () => {
       Object.entries(presencePaths).forEach(([name, path]) => {
         assert.strictEqual(
           retries(policy, path),
-          heartbeatPaths.includes(name),
+          heartbeatPaths.includes(name) || leavePaths.includes(name),
           `unexpected retry decision for ${name}`,
         );
       });
