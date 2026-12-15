@@ -380,7 +380,7 @@ export class SubscriptionManager {
           affectedChannelGroups: channelGroups,
           currentTimetoken,
           lastTimetoken,
-        } as StatusEvent);
+        });
       });
     }
   }

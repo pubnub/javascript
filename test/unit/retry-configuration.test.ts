@@ -138,6 +138,8 @@ describe('retry configuration', () => {
         );
       });
     });
+  });
+
   it('does not retry definitive client-side status codes (404, 409, 412) but retries 500', () => {
     const policy = RetryPolicy.ExponentialRetryPolicy({ minimumDelay: 2, maximumDelay: 150, maximumRetry: 6 });
     // A DataSync conditional write: the path maps to no excluded endpoint group.

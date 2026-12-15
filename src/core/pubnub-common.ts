@@ -449,7 +449,7 @@ export class PubNubCore<
 
     this.logger.debug('PubNub', () => ({
       messageType: 'object',
-      message: configuration.configuration as unknown as Record<string, unknown>,
+      message: configuration.configuration,
       details: 'Create with configuration:',
       ignoredKeys(key: string, obj: Record<string, unknown>) {
         return typeof obj[key] === 'function' || key.startsWith('_') || key === 'keySet' || isSensitiveLogKey(key);
@@ -4296,7 +4296,7 @@ export class PubNubCore<
       }));
 
       if ('spaceId' in parameters) {
-        const spaceParameters = parameters as AppContext.RemoveMembersParameters;
+        const spaceParameters = parameters;
         const requestParameters = {
           channel: spaceParameters.spaceId ?? spaceParameters.channel,
           uuids: spaceParameters.userIds ?? spaceParameters.uuids,
