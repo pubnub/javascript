@@ -110,7 +110,8 @@ export class SubscriptionManager {
    * Abort signal for the latest heartbeat request.
    *
    * Aborting it also cancels a heartbeat retry that is still waiting, so a retry can't announce presence after the
-   * heartbeat loop stopped or channels were removed.
+   * heartbeat loop stopped or channels were removed. It is cleared when the request completes, so a non-null value
+   * means a heartbeat is still in flight or waiting for a retry.
    */
   private heartbeatAbortSignal: AbortSignal | null = null;
 
@@ -327,8 +328,9 @@ export class SubscriptionManager {
       }
     });
 
-    // A pending heartbeat (or its retry) still targets removed channels. Cancel it before `leave` is sent.
-    if (heartbeatTargetsChanged) this.abortHeartbeat();
+    // A pending heartbeat (or its retry) still targets removed channels. Cancel it before `leave` is sent and replace
+    // it for the remaining channels below, so they aren't left without a presence refresh until the next interval tick.
+    const heartbeatPending = heartbeatTargetsChanged && this.abortHeartbeat();
 
     // There is no need to unsubscribe to empty list of data sources.
     if (actualChannels.size === 0 && actualChannelGroups.size === 0) return;
@@ -383,6 +385,12 @@ export class SubscriptionManager {
         });
       });
     }
+
+    if (
+      heartbeatPending &&
+      (Object.keys(this.heartbeatChannels).length > 0 || Object.keys(this.heartbeatChannelGroups).length > 0)
+    )
+      this.restartHeartbeatTimer();
   }
 
   public unsubscribeAll(isOffline: boolean = false) {
@@ -646,14 +654,36 @@ export class SubscriptionManager {
   }
 
   /**
-   * Cancel the latest heartbeat request, including a retry that is still waiting.
+   * Send a heartbeat now and restart the heartbeat interval from this moment.
+   *
+   * Replaces a heartbeat that was cancelled before it succeeded (still in flight or waiting for a retry). The heartbeat
+   * is sent even with smart heartbeat, because the cancelled one never refreshed presence.
+   *
+   * @internal
    */
-  private abortHeartbeat() {
-    if (!this.heartbeatAbortSignal) return;
+  private restartHeartbeatTimer() {
+    this.stopHeartbeatTimer();
+
+    const heartbeatInterval = this.configuration.getHeartbeatInterval();
+    if (!heartbeatInterval || heartbeatInterval === 0) return;
+
+    this.sendHeartbeat();
+    this.heartbeatTimer = setInterval(() => this.sendHeartbeat(), heartbeatInterval * 1000) as unknown as number;
+  }
+
+  /**
+   * Cancel the latest heartbeat request, including a retry that is still waiting.
+   *
+   * @returns `true` if a heartbeat that hadn't completed yet (in flight or waiting for a retry) has been cancelled.
+   */
+  private abortHeartbeat(): boolean {
+    if (!this.heartbeatAbortSignal) return false;
 
     const abortSignal = this.heartbeatAbortSignal;
     this.heartbeatAbortSignal = null;
     abortSignal.abort();
+
+    return true;
   }
 
   /**

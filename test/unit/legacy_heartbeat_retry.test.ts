@@ -13,6 +13,7 @@ describe('legacy heartbeat retry', () => {
   let client: PubNub;
   let heartbeats: string[];
   let statuses: { category?: string; operation?: string }[];
+  let failFirstHeartbeat: boolean;
 
   before(() => nock.disableNetConnect());
   after(() => nock.enableNetConnect());
@@ -21,6 +22,7 @@ describe('legacy heartbeat retry', () => {
     nock.cleanAll();
     heartbeats = [];
     statuses = [];
+    failFirstHeartbeat = true;
 
     client = new PubNub({
       subscribeKey: 'demo',
@@ -46,7 +48,7 @@ describe('legacy heartbeat retry', () => {
       .query(true)
       .reply((uri) => {
         heartbeats.push(uri);
-        if (heartbeats.length === 1) return [500, ''];
+        if (failFirstHeartbeat && heartbeats.length === 1) return [500, ''];
         return [200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' }];
       });
     utils
@@ -115,7 +117,12 @@ describe('legacy heartbeat retry', () => {
     });
   });
 
-  it('should not send the heartbeat retry after unsubscribing one of two channels', async () => {
+  const heartbeatChannels = (uri: string) => {
+    const match = /\/channel\/([^/]*)\/heartbeat/.exec(uri);
+    return match ? decodeURIComponent(match[1]).split(',') : [];
+  };
+
+  it('should replace the heartbeat retry with a heartbeat for remaining channels after unsubscribing one of two channels', async () => {
     await withRetryCapture(async (retryCallbacks) => {
       client.subscribe({ channels: ['keep', 'drop'] });
       await waitForRetry(retryCallbacks);
@@ -124,10 +131,33 @@ describe('legacy heartbeat retry', () => {
       retryCallbacks[0]();
       await sleep(50);
 
-      expect(heartbeats).to.have.lengthOf(1);
+      // The cancelled retry is not sent; the replacement heartbeat only announces the remaining channel.
+      expect(heartbeats).to.have.lengthOf(2);
+      expect(heartbeatChannels(heartbeats[0])).to.have.members(['keep', 'drop']);
+      expect(heartbeatChannels(heartbeats[1])).to.deep.equal(['keep']);
       expect(heartbeatStatuses()).to.have.lengthOf(0);
       expect(networkDownStatuses()).to.have.lengthOf(0);
     });
+  });
+
+  it('should not send an extra heartbeat after unsubscribing one of two channels when no heartbeat is pending', async () => {
+    failFirstHeartbeat = false;
+    client.subscribe({ channels: ['keep', 'drop'] });
+
+    const started = Date.now();
+    while (heartbeats.length === 0) {
+      if (Date.now() - started > 2000) throw new Error('Timed out waiting for heartbeat');
+      await sleep(10);
+    }
+    // Let the successful heartbeat complete so nothing is pending.
+    await sleep(50);
+
+    client.unsubscribe({ channels: ['drop'] });
+    await sleep(50);
+
+    expect(heartbeats).to.have.lengthOf(1);
+    expect(heartbeatStatuses()).to.have.lengthOf(0);
+    expect(networkDownStatuses()).to.have.lengthOf(0);
   });
 
   it('should not send the heartbeat retry after disconnect', async () => {
