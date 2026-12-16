@@ -455,9 +455,6 @@
     }
   },
   "src/core/pubnub-common.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 2
-    },
     "@typescript-eslint/no-misused-promises": {
       "count": 1
     },
@@ -671,7 +668,7 @@
       "count": 2
     },
     "@typescript-eslint/no-unused-vars": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/require-await": {
       "count": 2
