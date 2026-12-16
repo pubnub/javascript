@@ -1,4 +1,5 @@
 import nock from 'nock';
+import { expect } from 'chai';
 
 import StatusCategory from '../../src/core/constants/categories';
 import { Status, StatusEvent } from '../../src/core/types/api';
@@ -274,7 +275,9 @@ describe('EventEngine', () => {
 
     // Verify SubscriptionChanged event was emitted for the re-subscribe
     if (subscriptionChangedCount < 1) {
-      throw new Error(`Expected at least 1 SubscriptionChanged event from re-subscribe, but got ${subscriptionChangedCount}`);
+      throw new Error(
+        `Expected at least 1 SubscriptionChanged event from re-subscribe, but got ${subscriptionChangedCount}`,
+      );
     }
 
     // Verify we're still in RECEIVING state (long poll not aborted)
@@ -338,6 +341,46 @@ describe('EventEngine', () => {
     // Clean up
     pubnub.unsubscribe({ channels: ['ch1', 'ch2'] });
     await forState('UNSUBSCRIBED', 1000);
+  });
+
+  it('should announce subscribed channel groups on disconnect and reconnect', async () => {
+    const [join, rejoin] = utils.createPresenceMockScopes({
+      subKey: 'demo',
+      presenceType: 'heartbeat',
+      requests: [
+        { channels: ['test'], groups: ['test-group'] },
+        { channels: ['test'], groups: ['test-group'] },
+      ],
+    });
+    const [leave] = utils.createPresenceMockScopes({
+      subKey: 'demo',
+      presenceType: 'leave',
+      requests: [{ channels: ['test'], groups: ['test-group'] }],
+    });
+    utils.createSubscribeMockScopes({
+      subKey: 'demo',
+      pnsdk: `PubNub-JS-Nodejs/${pubnub.getVersion()}`,
+      userId: 'test-js',
+      eventEngine: true,
+      requests: [
+        { channels: ['test'], groups: ['test-group'], messages: [] },
+        { channels: ['test'], groups: ['test-group'], messages: [], replyDelay: 500 },
+        { channels: ['test'], groups: ['test-group'], messages: [], replyDelay: 500 },
+      ],
+    });
+
+    pubnub.subscribe({ channels: ['test'], channelGroups: ['test-group'] });
+
+    await forEvent('HANDSHAKE_SUCCESS', 1000);
+
+    pubnub.disconnect();
+    pubnub.reconnect();
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(join.isDone(), 'join heartbeat').to.equal(true);
+    expect(leave.isDone(), 'leave on disconnect').to.equal(true);
+    expect(rejoin.isDone(), 'heartbeat on reconnect').to.equal(true);
   });
 
   // TODO: retry with configuration

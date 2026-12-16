@@ -9553,14 +9553,14 @@
 	            this.dependencies.leaveAll({ channels, groups: channelGroups, isOffline });
 	    }
 	    reconnect({ timetoken, region }) {
-	        const channelGroups = this.getSubscribedChannels();
+	        const channelGroups = this.getSubscribedChannelGroups();
 	        const channels = this.getSubscribedChannels();
 	        this.engine.transition(reconnect(timetoken, region));
 	        if (this.dependencies.presenceReconnect)
 	            this.dependencies.presenceReconnect({ channels, groups: channelGroups });
 	    }
 	    disconnect(isOffline = false) {
-	        const channelGroups = this.getSubscribedChannels();
+	        const channelGroups = this.getSubscribedChannelGroups();
 	        const channels = this.getSubscribedChannels();
 	        this.engine.transition(disconnect(isOffline));
 	        if (this.dependencies.presenceDisconnect)
@@ -15548,8 +15548,11 @@
 	                case 'copy':
 	                    ops.push({ op: operation.op, from: operation.from, path: operation.path });
 	                    break;
-	                default:
+	                case 'add':
+	                case 'replace':
+	                case 'test':
 	                    ops.push({ op: operation.op, path: operation.path, value: operation.value });
+	                    break;
 	            }
 	        }
 	        return ops;
