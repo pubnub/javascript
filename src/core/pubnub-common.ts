@@ -1792,7 +1792,7 @@ export class PubNubCore<
             return { messageType: 'object', message: { entities: _entitiesInUse }, details };
           });
 
-          subscriptionInput.remove(
+          subscriptionInput = subscriptionInput.without(
             new SubscriptionInput({ channels: _channelsInUse, channelGroups: _channelGroupsInUse }),
           );
 

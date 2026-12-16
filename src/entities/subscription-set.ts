@@ -67,8 +67,12 @@ class SubscriptionSetState extends SubscriptionBaseState {
     this.subscriptions.splice(index, 1);
     if (!clone) subscription.state.removeParentState(this);
 
-    // Update subscription input.
-    this.subscriptionInput.remove(subscription.state.subscriptionInput);
+    const removed = new Subscription.SubscriptionInput(subscription.state.subscriptionInput);
+    for (const remaining of this.subscriptions) {
+      removed.remove(remaining.state.subscriptionInput);
+      if (removed.isEmpty) return;
+    }
+    this.subscriptionInput.remove(removed);
   }
 
   /**
@@ -220,7 +224,7 @@ export class SubscriptionSet extends SubscriptionBase {
   override subscriptionInput(forUnsubscribe: boolean = false) {
     let subscriptionInput = this.state.subscriptionInput;
     this.state.subscriptions.forEach((subscription) => {
-      if (forUnsubscribe && subscription.state.entity.subscriptionsCount > 0)
+      if (forUnsubscribe && subscription.subscriptionInput(true).isEmpty)
         subscriptionInput = subscriptionInput.without(subscription.state.subscriptionInput);
     });
 
@@ -454,9 +458,11 @@ export class SubscriptionSet extends SubscriptionBase {
    * @internal
    */
   protected unregister(subscriptions?: SubscriptionObject[]) {
-    const activeSubscriptions: SubscriptionObject[] = (subscriptions ??
-      this.state.subscriptions) as SubscriptionObject[];
-    activeSubscriptions.forEach(({ state }) => state.entity.decreaseSubscriptionCount(this.state.id));
+    const activeSubscriptions: SubscriptionObject[] = subscriptions ?? this.state.subscriptions;
+    activeSubscriptions.forEach(({ state }) => {
+      if (!subscriptions || !this.state.subscriptions.some((remaining) => remaining.state.entity === state.entity))
+        state.entity.decreaseSubscriptionCount(this.state.id);
+    });
 
     this.state.client.logger.trace(this.subscriptionType, () => {
       if (!subscriptions) {

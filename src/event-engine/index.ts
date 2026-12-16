@@ -143,15 +143,8 @@ export class EventEngine {
   }
 
   unsubscribe({ channels = [], channelGroups = [] }: { channels?: string[]; channelGroups?: string[] }): void {
-    // A name which already is a presence channel or group (`<name>-pnpres`) doesn't get the suffix a second time.
-    const withPresenceNames = (names: string[]) => [
-      ...names,
-      ...names.filter((name) => !name.endsWith('-pnpres')).map((name) => `${name}-pnpres`),
-    ];
-    const channelsToRemove = withPresenceNames(channels);
-    const groupsToRemove = withPresenceNames(channelGroups);
-    const filteredChannels = this.channels.filter((c) => !channelsToRemove.includes(c));
-    const filteredGroups = this.groups.filter((g) => !groupsToRemove.includes(g));
+    const filteredChannels = this.channels.filter((channel) => !channels.includes(channel));
+    const filteredGroups = this.groups.filter((group) => !channelGroups.includes(group));
 
     if (filteredChannels.length !== this.channels.length || filteredGroups.length !== this.groups.length) {
       const channelsToLeave = Array.from(new Set(this.channels.filter((c) => channels.includes(c))));

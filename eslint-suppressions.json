@@ -589,9 +589,6 @@
     }
   },
   "src/entities/subscription-set.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/restrict-template-expressions": {
       "count": 2
     }
