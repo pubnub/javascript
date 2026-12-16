@@ -194,7 +194,7 @@ export class EventEngine {
   }
 
   reconnect({ timetoken, region }: { timetoken?: string; region?: number }): void {
-    const channelGroups = this.getSubscribedChannels();
+    const channelGroups = this.getSubscribedChannelGroups();
     const channels = this.getSubscribedChannels();
 
     this.engine.transition(events.reconnect(timetoken, region));
@@ -203,7 +203,7 @@ export class EventEngine {
   }
 
   disconnect(isOffline: boolean = false): void {
-    const channelGroups = this.getSubscribedChannels();
+    const channelGroups = this.getSubscribedChannelGroups();
     const channels = this.getSubscribedChannels();
 
     this.engine.transition(events.disconnect(isOffline));
