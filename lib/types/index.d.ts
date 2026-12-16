@@ -28,10 +28,11 @@ declare class PubNub extends PubNubCore<
   /**
    * Update request proxy configuration.
    *
+   * A proxy uses its own connection pool instead of the default direct connections.
+   *
    * @param configuration - Updated request proxy configuration.
    *
-   * @throws An error if {@link PubNub} client already configured to use `keepAlive`.
-   * `keepAlive` and `proxy` can't be used simultaneously.
+   * @throws An error if the client was explicitly configured with `keepAlive: true`.
    */
   setProxy(configuration?: PubNub.NodeTransportProxyConfiguration): void;
   /**
@@ -2975,10 +2976,10 @@ declare namespace PubNub {
      */
     uuid?: string;
     /**
-     * If set to `true`, SDK will use the same TCP connection for each HTTP request, instead of
-     * opening a new one for each new request.
+     * Allow the transport to reuse connections between requests. In Node.js, set this to `false`
+     * to opt out of HTTP/1.1 connection reuse. Browsers manage connection pooling themselves.
      *
-     * @default `false`
+     * @default `true` in Node.js and web clients, `false` in React Native.
      */
     keepAlive?: boolean;
     /**

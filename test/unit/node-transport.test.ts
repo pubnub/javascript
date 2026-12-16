@@ -1,6 +1,8 @@
 /* global describe, it, before, after, beforeEach, afterEach */
 
 import { EventEmitter } from 'events';
+import { createServer } from 'http';
+import { AddressInfo } from 'net';
 import { expect } from 'chai';
 import { errors } from 'undici';
 import sinon from 'sinon';
@@ -66,6 +68,63 @@ describe('NodeTransport (undici)', () => {
   before(() => nock.disableNetConnect());
   after(() => nock.enableNetConnect());
   afterEach(() => nock.cleanAll());
+
+  describe('Node client connection defaults', () => {
+    const config = {
+      subscribeKey: 'sub',
+      publishKey: 'pub',
+      userId: 'local',
+      retryConfiguration: PubNub.NoneRetryPolicy(),
+    };
+
+    for (const sendByPost of [false, true]) {
+      for (const keepAlive of [undefined, false, true]) {
+        it(`${sendByPost ? 'POST' : 'GET'} publishes with keepAlive ${keepAlive ?? 'omitted'}`, async () => {
+          const sockets = new Set<import('net').Socket>();
+          const server = createServer((request, response) => {
+            sockets.add(request.socket);
+            request.resume();
+            response.setHeader('Content-Type', 'application/json');
+            response.end('[1,"Sent","12345678901234567"]');
+          });
+          nock.enableNetConnect('127.0.0.1');
+          let client: PubNub | undefined;
+          try {
+            await new Promise<void>((resolve, reject) => {
+              server.once('error', reject);
+              server.listen(0, '127.0.0.1', resolve);
+            });
+            const origin = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+            client = new PubNub({ ...config, origin, ssl: false, ...(keepAlive === undefined ? {} : { keepAlive }) });
+            for (let index = 0; index < 3; index++) {
+              await client.publish({ channel: 'test', message: 'hello', sendByPost });
+              await new Promise<void>((resolve) => setImmediate(resolve));
+            }
+            expect(sockets.size).to.equal(keepAlive === false ? 3 : 1);
+          } finally {
+            client?.destroy(true);
+            server.close();
+            server.closeAllConnections();
+            nock.disableNetConnect();
+          }
+        });
+      }
+    }
+
+    it('allows a proxy unless keepAlive is explicitly enabled', () => {
+      const proxy = 'http://127.0.0.1:8080';
+      for (const options of [{}, { keepAlive: false }, { keepAlive: true }]) {
+        const client = new PubNub({ ...config, ...options });
+        try {
+          if (options.keepAlive) expect(() => client.setProxy(proxy)).to.throw(/keepAlive/);
+          else client.setProxy(proxy);
+          client.setProxy();
+        } finally {
+          client.destroy(true);
+        }
+      }
+    });
+  });
 
   it('parses a successful response, lowercasing header values and decoding the body', async () => {
     nock(ORIGIN).get('/time/0').reply(200, '[123]', { 'Content-Type': 'TEXT/Javascript; CHARSET=UTF-8' });
