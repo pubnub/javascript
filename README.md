@@ -112,6 +112,7 @@ For a complete application, see the [getting started guide](https://www.pubnub.c
 | Work with subscriptions and messages | [Publish & Subscribe](https://www.pubnub.com/docs/sdks/javascript/api-reference/publish-and-subscribe) |
 | Check channel occupancy | [Presence](https://www.pubnub.com/docs/sdks/javascript/api-reference/presence) |
 | Read message history | [Message Persistence](https://www.pubnub.com/docs/sdks/javascript/api-reference/storage-and-playback) |
+| Store users, channels, and memberships | For new apps, use [DataSync](https://www.pubnub.com/docs/sdks/javascript/api-reference/datasync) (`pubnub.dataSync`) where available. If your keyset already uses [App Context](https://www.pubnub.com/docs/sdks/javascript/api-reference/objects) (`pubnub.objects`), keep using it. |
 
 ## Build with an AI coding assistant
 
@@ -131,6 +132,7 @@ Live delivery through PubNub SDKs is at-most-once. A subscriber can miss message
 
 | Symptom | Check |
 | --- | --- |
+| App Context rejects a `type` or `status` value | Check the [App Context field limits](https://www.pubnub.com/docs/data-storage/metadata/api-limits#the-type-and-status-fields). Use letters, digits, and periods only, not hyphens or underscores. |
 | React Native reports URL-related errors | Install `react-native-url-polyfill` alongside `pubnub`. The SDK no longer bundles this dependency. See [JavaScript Environment Setup](https://www.pubnub.com/docs/sdks/javascript/environment-setup). |
 | A publish succeeds but no message appears | Check the message handler, subscription readiness, keyset, and channel name. |
 | Access Manager grant APIs are unavailable in a browser build | Issue tokens from a trusted backend and call `pubnub.setToken(token)` in the client. The prebuilt browser SDK deliberately disables the Access Manager server module and secret-key functionality. See [Configuration](https://www.pubnub.com/docs/sdks/javascript/api-reference/configuration). |
