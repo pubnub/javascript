@@ -116,6 +116,13 @@ export class SubscriptionManager {
   private heartbeatAbortSignal: AbortSignal | null = null;
 
   /**
+   * Whether a replacement for a cancelled heartbeat is queued to be sent.
+   *
+   * Several `unsubscribe` calls in a row share one replacement heartbeat.
+   */
+  private heartbeatRestartScheduled = false;
+
+  /**
    * Whether subscription status change has been announced or not.
    */
   private subscriptionStatusAnnounced: boolean;
@@ -386,11 +393,7 @@ export class SubscriptionManager {
       });
     }
 
-    if (
-      heartbeatPending &&
-      (Object.keys(this.heartbeatChannels).length > 0 || Object.keys(this.heartbeatChannelGroups).length > 0)
-    )
-      this.restartHeartbeatTimer();
+    if (heartbeatPending) this.scheduleHeartbeatRestart();
   }
 
   public unsubscribeAll(isOffline: boolean = false) {
@@ -630,7 +633,9 @@ export class SubscriptionManager {
   }
 
   private startHeartbeatTimer() {
-    this.stopHeartbeatTimer();
+    // A heartbeat which is still pending isn't cancelled here: with smart heartbeat no new one is sent right away, and
+    // without it `sendHeartbeat` replaces the pending one.
+    this.clearHeartbeatTimer();
 
     const heartbeatInterval = this.configuration.getHeartbeatInterval();
     if (!heartbeatInterval || heartbeatInterval === 0) return;
@@ -646,11 +651,45 @@ export class SubscriptionManager {
    * Stop timer which trigger {@link HeartbeatRequest} sending with configured presence intervals.
    */
   private stopHeartbeatTimer() {
+    this.heartbeatRestartScheduled = false;
     this.abortHeartbeat();
+    this.clearHeartbeatTimer();
+  }
+
+  /**
+   * Clear the heartbeat interval timer without cancelling a heartbeat which is still pending.
+   *
+   * @internal
+   */
+  private clearHeartbeatTimer() {
     if (!this.heartbeatTimer) return;
 
     clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = null;
+  }
+
+  /**
+   * Replace a cancelled heartbeat once all synchronous `unsubscribe` calls are done.
+   *
+   * The replacement is skipped if the heartbeat loop has been stopped, a newer heartbeat already is pending, or there
+   * are no channels and groups to announce presence on.
+   *
+   * @internal
+   */
+  private scheduleHeartbeatRestart() {
+    if (this.heartbeatRestartScheduled) return;
+    this.heartbeatRestartScheduled = true;
+
+    void Promise.resolve().then(() => {
+      if (!this.heartbeatRestartScheduled) return;
+      this.heartbeatRestartScheduled = false;
+
+      if (this.heartbeatAbortSignal) return;
+      if (Object.keys(this.heartbeatChannels).length === 0 && Object.keys(this.heartbeatChannelGroups).length === 0)
+        return;
+
+      this.restartHeartbeatTimer();
+    });
   }
 
   /**
@@ -662,7 +701,8 @@ export class SubscriptionManager {
    * @internal
    */
   private restartHeartbeatTimer() {
-    this.stopHeartbeatTimer();
+    // `sendHeartbeat` replaces a heartbeat which is still pending.
+    this.clearHeartbeatTimer();
 
     const heartbeatInterval = this.configuration.getHeartbeatInterval();
     if (!heartbeatInterval || heartbeatInterval === 0) return;
