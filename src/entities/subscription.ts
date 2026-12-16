@@ -178,7 +178,8 @@ export class Subscription extends SubscriptionBase {
    * @internal
    */
   override subscriptionInput(forUnsubscribe: boolean = false) {
-    if (forUnsubscribe && this.state.entity.subscriptionsCount > 0) return new SubscriptionInput({});
+    if (forUnsubscribe && this.state.subscriptionInput.length === 1 && this.state.entity.subscriptionsCount > 0)
+      return new SubscriptionInput({});
 
     return this.state.subscriptionInput;
   }
