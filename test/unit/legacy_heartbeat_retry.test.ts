@@ -174,4 +174,127 @@ describe('legacy heartbeat retry', () => {
       expect(networkDownStatuses()).to.have.lengthOf(0);
     });
   });
+
+  type HeartbeatCallParameters = { channels?: string[]; channelGroups?: string[] };
+  type HeartbeatCall = (parameters: HeartbeatCallParameters, callback: (status: unknown) => void) => void;
+
+  /**
+   * Record channels of each heartbeat request the legacy subscription manager makes (including cancelled ones).
+   */
+  function recordHeartbeatCalls(pubnub: PubNub) {
+    const manager = (pubnub as unknown as { subscriptionManager: { heartbeatCall: HeartbeatCall } })
+      .subscriptionManager;
+    const heartbeatCall = manager.heartbeatCall;
+    const calls: string[][] = [];
+
+    manager.heartbeatCall = (parameters, callback) => {
+      calls.push(parameters.channels ?? []);
+      heartbeatCall(parameters, callback);
+    };
+
+    return calls;
+  }
+
+  it('should send one replacement heartbeat when several channels are unsubscribed in a row', async () => {
+    await withRetryCapture(async (retryCallbacks) => {
+      client.subscribe({ channels: ['c1', 'c2', 'c3', 'c4', 'keep'] });
+      await waitForRetry(retryCallbacks);
+      const calls = recordHeartbeatCalls(client);
+
+      ['c1', 'c2', 'c3', 'c4'].forEach((channel) => client.unsubscribe({ channels: [channel] }));
+      retryCallbacks[0]();
+      await sleep(50);
+
+      expect(calls).to.deep.equal([['keep']]);
+      expect(heartbeats).to.have.lengthOf(2);
+      expect(heartbeatChannels(heartbeats[1])).to.deep.equal(['keep']);
+    });
+  });
+
+  it('should not send the replacement heartbeat when disconnected right after unsubscribe', async () => {
+    await withRetryCapture(async (retryCallbacks) => {
+      client.subscribe({ channels: ['keep', 'drop'] });
+      await waitForRetry(retryCallbacks);
+      const calls = recordHeartbeatCalls(client);
+
+      client.unsubscribe({ channels: ['drop'] });
+      client.disconnect();
+      retryCallbacks[0]();
+      await sleep(50);
+
+      expect(calls).to.have.lengthOf(0);
+      expect(heartbeats).to.have.lengthOf(1);
+    });
+  });
+
+  it('should keep a pending heartbeat retry with smart heartbeat when a subscribe response arrives', async () => {
+    nock.cleanAll();
+    heartbeats = [];
+    const smartClient = new PubNub({
+      subscribeKey: 'demo',
+      publishKey: 'demo',
+      userId: 'legacy-smart-heartbeat-user',
+      enableEventEngine: false,
+      useSmartHeartbeat: true,
+      heartbeatInterval: 60,
+      retryConfiguration: PubNub.LinearRetryPolicy({
+        delay: 2,
+        maximumRetry: 1,
+        excluded: [PubNub.Endpoint.Subscribe, PubNub.Endpoint.Presence],
+      }),
+    });
+    let longPolls = 0;
+
+    utils
+      .createNock()
+      .persist()
+      .get(/\/v2\/presence\/sub-key\/demo\/channel\/.+\/heartbeat$/)
+      .query(true)
+      .reply((uri) => {
+        heartbeats.push(uri);
+        if (heartbeats.length === 1) return [500, ''];
+        return [200, '{"message":"OK", "service":"Presence"}', { 'content-type': 'text/javascript' }];
+      });
+    // The first subscribe response arrives while the heartbeat waits for its retry; later long-polls stay pending.
+    utils
+      .createNock()
+      .get(/\/v2\/subscribe\//)
+      .query(true)
+      .delay(200)
+      .reply(200, '{"t":{"t":"1","r":1},"m":[]}', { 'content-type': 'text/javascript' });
+    utils
+      .createNock()
+      .persist()
+      .get(/\/v2\/subscribe\//)
+      .query(true)
+      .delay(10000)
+      .reply(() => {
+        // Sent once the first subscribe response has been processed (which restarts the smart heartbeat timer).
+        longPolls += 1;
+        return [200, '{"t":{"t":"2","r":1},"m":[]}', { 'content-type': 'text/javascript' }];
+      });
+
+    try {
+      await withRetryCapture(async (retryCallbacks) => {
+        smartClient.subscribe({ channels: ['room'] });
+        // Smart heartbeat doesn't send a heartbeat right away: send the one which then fails and waits for a retry.
+        // @ts-expect-error Access internal subscription manager for test purpose.
+        smartClient.subscriptionManager.sendHeartbeat();
+        await waitForRetry(retryCallbacks);
+
+        const started = Date.now();
+        while (longPolls === 0) {
+          if (Date.now() - started > 2000) throw new Error('Timed out waiting for subscribe response');
+          await sleep(10);
+        }
+
+        retryCallbacks[0]();
+        await sleep(50);
+
+        expect(heartbeats).to.have.lengthOf(2);
+      });
+    } finally {
+      smartClient.destroy(true);
+    }
+  });
 });
