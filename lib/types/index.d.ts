@@ -2853,7 +2853,7 @@ declare namespace PubNub {
      */
     heartbeatInterval?: number;
     /**
-     * Transactional requests timeout in milliseconds.
+     * Transactional requests timeout in seconds.
      *
      * Maximum duration for which PubNub client should wait for transactional request completion.
      *
@@ -2861,7 +2861,7 @@ declare namespace PubNub {
      */
     transactionalRequestTimeout?: number;
     /**
-     * Subscription requests timeout in milliseconds.
+     * Subscription requests timeout in seconds.
      *
      * Maximum duration for which PubNub client should wait for subscription request completion.
      *
@@ -2869,7 +2869,7 @@ declare namespace PubNub {
      */
     subscribeRequestTimeout?: number;
     /**
-     * File upload / download request timeout in milliseconds.
+     * File upload / download request timeout in seconds.
      *
      * Maximum duration for which PubNub client should wait for file upload / download request
      * completion.
@@ -3407,7 +3407,8 @@ declare namespace PubNub {
     /**
      * For how long (in seconds) request should wait response from the server.
      *
-     * @default `10` seconds.
+     * The client sets it from `transactionalRequestTimeout` (`15` seconds by default), `subscribeRequestTimeout`
+     * (`310` seconds by default) or `fileRequestTimeout` (`300` seconds by default), depending on the request.
      */
     timeout: number;
     /**
