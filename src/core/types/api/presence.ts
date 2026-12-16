@@ -148,6 +148,13 @@ export type CancelablePresenceLeaveParameters = PresenceLeaveParameters & {
    * Request termination signal.
    */
   abortSignal?: AbortSignal;
+
+  /**
+   * Whether the request can be retried by the configured retry policy.
+   *
+   * @default `true`
+   */
+  retry?: boolean;
 };
 
 /**

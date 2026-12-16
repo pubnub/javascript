@@ -116,4 +116,13 @@ export type TransportRequest = {
    * Unique request identifier.
    */
   identifier: string;
+
+  /**
+   * Whether the configured retry policy can retry the request.
+   *
+   * @default `true`
+   *
+   * @internal
+   */
+  retriable?: boolean;
 };

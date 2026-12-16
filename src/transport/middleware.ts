@@ -197,9 +197,12 @@ export class PubNubMiddleware implements Transport {
 
             let delay = -1;
 
-            // Retry ability (error category, HTTP status code, excluded endpoints and attempts count) is entirely
-            // decided by the retry policy.
-            if (retryPolicy.shouldRetry(req, res, error?.category, attempt + 1, error?.statusCode))
+            // Retry ability (error category, HTTP status code, excluded endpoints and attempts count) is decided by the
+            // retry policy, unless the request has been made to be sent once only.
+            if (
+              req.retriable !== false &&
+              retryPolicy.shouldRetry(req, res, error?.category, attempt + 1, error?.statusCode)
+            )
               delay = retryPolicy.getDelay(attempt, res);
 
             if (delay > 0) {

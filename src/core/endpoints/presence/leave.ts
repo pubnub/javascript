@@ -5,6 +5,7 @@
  */
 
 import { TransportResponse } from '../../types/transport-response';
+import { TransportRequest } from '../../types/transport-request';
 import { AbstractRequest } from '../../components/request';
 import RequestOperation from '../../constants/operations';
 import * as Presence from '../../types/api/presence';
@@ -24,6 +25,13 @@ type RequestParameters = Presence.PresenceLeaveParameters & {
    * PubNub REST API access key set.
    */
   keySet: KeySet;
+
+  /**
+   * Whether the request can be retried by the configured retry policy.
+   *
+   * @default `true`
+   */
+  retry?: boolean;
 };
 
 /**
@@ -69,6 +77,14 @@ export class PresenceLeaveRequest extends AbstractRequest<Presence.PresenceLeave
 
   operation(): RequestOperation {
     return RequestOperation.PNUnsubscribeOperation;
+  }
+
+  request(): TransportRequest {
+    const request = super.request();
+    // Sent once only (for example, when the client is destroyed).
+    if (this.parameters.retry === false) request.retriable = false;
+
+    return request;
   }
 
   validate(): string | undefined {
