@@ -2851,8 +2851,9 @@ declare namespace PubNub {
     /**
      * How often the client will announce itself to server. The value is in seconds.
      *
-     * An explicitly set value is used as-is, even when {@link presenceTimeout} is set. Keep it below two thirds of
-     * {@link presenceTimeout} (the SDK warns otherwise). `0` disables heartbeats.
+     * An explicitly set value is used as-is, even when {@link presenceTimeout} is set. The recommended value is two
+     * thirds of {@link presenceTimeout}, which minimizes your transactions and saves load on our servers. The SDK warns
+     * when it is larger. `0` disables heartbeats.
      *
      * @default `not set` (`presenceTimeout / 2 - 1` when {@link presenceTimeout} is set)
      */
@@ -2968,7 +2969,10 @@ declare namespace PubNub {
      * **Note:** With disabled implicit heartbeat this feature may cause `timeout` if there is
      * constant activity on subscribed channels / groups.
      *
-     * @default `true`
+     * **Note:** Used only with the legacy subscription manager (`enableEventEngine: false`). The
+     * event engine ignores this option and sends heartbeats every `heartbeatInterval`.
+     *
+     * @default `false`
      */
     useSmartHeartbeat?: boolean;
     /**

@@ -3869,19 +3869,19 @@
 	            delete configurationCopy.presenceTimeout;
 	        }
 	    }
-	    // An explicitly set heartbeat interval (including `0`) takes precedence over the derived one.
+	    // An explicitly set heartbeat interval takes precedence over the derived one.
 	    if (configurationCopy.presenceTimeout !== undefined)
 	        (_r = configurationCopy.heartbeatInterval) !== null && _r !== void 0 ? _r : (configurationCopy.heartbeatInterval = configurationCopy.presenceTimeout / 2 - 1);
 	    else
 	        configurationCopy.presenceTimeout = PRESENCE_TIMEOUT;
 	    if (configurationCopy.heartbeatInterval !== undefined &&
 	        configurationCopy.heartbeatInterval > 0 &&
-	        configurationCopy.heartbeatInterval >= (configurationCopy.presenceTimeout * 2) / 3) {
+	        configurationCopy.heartbeatInterval > (configurationCopy.presenceTimeout * 2) / 3) {
 	        // eslint-disable-next-line no-console
-	        console.warn(`WARNING: Recommended heartbeat interval is less than two thirds of presence timeout (less than ` +
-	            `${Math.round(((configurationCopy.presenceTimeout * 2) / 3) * 100) / 100} seconds for presence timeout of ` +
-	            `${configurationCopy.presenceTimeout} seconds). Current heartbeat interval: ` +
-	            `${configurationCopy.heartbeatInterval} seconds.`);
+	        console.warn(`WARNING: Heartbeat interval (${configurationCopy.heartbeatInterval} seconds) is above the recommended value ` +
+	            `of two thirds of presence timeout (${Math.round(((configurationCopy.presenceTimeout * 2) / 3) * 100) / 100} ` +
+	            `seconds for presence timeout of ${configurationCopy.presenceTimeout} seconds). A delayed or failed ` +
+	            `heartbeat may cause a presence timeout.`);
 	    }
 	    // Apply extended configuration defaults.
 	    let announceSuccessfulHeartbeats = ANNOUNCE_HEARTBEAT_SUCCESS;
