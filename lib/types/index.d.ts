@@ -727,7 +727,8 @@ declare class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    * @param callback - Request completion handler callback.
@@ -739,7 +740,8 @@ declare class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate an access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    *
@@ -837,11 +839,19 @@ declare class PubNubCore<
    */
   audit(parameters: PubNub.PAM.AuditParameters): Promise<PubNub.PAM.PermissionsResponse>;
   /**
-   * PubNub App Context API group.
+   * Legacy App Context API for user and channel metadata and memberships.
+   * For new apps, use `pubnub.dataSync` where available.
+   *
+   * App Context remains supported for keysets that already use it. DataSync uses a different
+   * data model and is not a drop-in replacement.
    */
   get objects(): PubNub.PubNubObjects;
   /**
-   * PubNub DataSync API group.
+   * DataSync is the recommended API for new apps. It models users, channels, and memberships
+   * as typed entities and relationships.
+   *
+   * Enable DataSync and Access Manager on your keyset before making requests.
+   * If your keyset already uses App Context, keep using `pubnub.objects`.
    */
   get dataSync(): PubNub.PubNubDataSync;
   /**
@@ -7351,11 +7361,13 @@ declare namespace PubNub {
        */
       id: string;
       /**
-       * App Context objects relation status.
+       * Membership status. App Context allows up to 50 characters: letters, digits, and periods only.
+       * Hyphens and underscores are not allowed.
        */
       status?: string;
       /**
-       * App Context objects relation type.
+       * Membership type. App Context allows up to 50 characters: letters, digits, and periods only.
+       * Hyphens and underscores are not allowed.
        */
       type?: string;
       /**
@@ -7810,11 +7822,13 @@ declare namespace PubNub {
        */
       profileUrl?: string;
       /**
-       * User's object type information.
+       * User type. App Context allows up to 50 characters: letters, digits, and periods only.
+       * Hyphens and underscores are not allowed.
        */
       type?: string;
       /**
-       * User's object status.
+       * User status. App Context allows up to 50 characters: letters, digits, and periods only.
+       * Hyphens and underscores are not allowed.
        */
       status?: string;
     };
@@ -7956,11 +7970,13 @@ declare namespace PubNub {
        */
       description?: string;
       /**
-       * Channel's object type information.
+       * Channel type. App Context allows up to 50 characters: letters, digits, and periods only.
+       * Hyphens and underscores are not allowed.
        */
       type?: string;
       /**
-       * Channel's object status.
+       * Channel status. App Context allows up to 50 characters: letters, digits, and periods only.
+       * Hyphens and underscores are not allowed.
        */
       status?: string;
     };
