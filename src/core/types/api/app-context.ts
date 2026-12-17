@@ -64,12 +64,14 @@ type ObjectsRelation<Custom extends CustomData> = {
   id: string;
 
   /**
-   * App Context objects relation status.
+   * Membership status. App Context allows up to 50 characters: letters, digits, and periods only.
+   * Hyphens and underscores are not allowed.
    */
   status?: string;
 
   /**
-   * App Context objects relation type.
+   * Membership type. App Context allows up to 50 characters: letters, digits, and periods only.
+   * Hyphens and underscores are not allowed.
    */
   type?: string;
 
@@ -592,12 +594,14 @@ type UUIDMetadataFields = {
   profileUrl?: string;
 
   /**
-   * User's object type information.
+   * User type. App Context allows up to 50 characters: letters, digits, and periods only.
+   * Hyphens and underscores are not allowed.
    */
   type?: string;
 
   /**
-   * User's object status.
+   * User status. App Context allows up to 50 characters: letters, digits, and periods only.
+   * Hyphens and underscores are not allowed.
    */
   status?: string;
 };
@@ -751,12 +755,14 @@ type ChannelMetadataFields = {
   description?: string;
 
   /**
-   * Channel's object type information.
+   * Channel type. App Context allows up to 50 characters: letters, digits, and periods only.
+   * Hyphens and underscores are not allowed.
    */
   type?: string;
 
   /**
-   * Channel's object status.
+   * Channel status. App Context allows up to 50 characters: letters, digits, and periods only.
+   * Hyphens and underscores are not allowed.
    */
   status?: string;
 };

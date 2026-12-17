@@ -20429,7 +20429,11 @@
 	    // --------------------------------------------------------
 	    // region App Context API
 	    /**
-	     * PubNub App Context API group.
+	     * Legacy App Context API for user and channel metadata and memberships.
+	     * For new apps, use `pubnub.dataSync` where available.
+	     *
+	     * App Context remains supported for keysets that already use it. DataSync uses a different
+	     * data model and is not a drop-in replacement.
 	     */
 	    get objects() {
 	        return this._objects;
@@ -20439,7 +20443,11 @@
 	    // --------------------------------------------------------
 	    // region DataSync API
 	    /**
-	     * PubNub DataSync API group.
+	     * DataSync is the recommended API for new apps. It models users, channels, and memberships
+	     * as typed entities and relationships.
+	     *
+	     * Enable DataSync and Access Manager on your keyset before making requests.
+	     * If your keyset already uses App Context, keep using `pubnub.objects`.
 	     */
 	    get dataSync() {
 	        return this._dataSync;
