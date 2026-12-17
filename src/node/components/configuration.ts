@@ -19,7 +19,7 @@ import { ICryptoModule } from '../../core/interfaces/crypto-module';
 /**
  * Whether PubNub client should try utilize existing TCP connection for new requests or not.
  */
-const KEEP_ALIVE = false;
+const KEEP_ALIVE = true;
 // endregion
 
 /**

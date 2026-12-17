@@ -35,8 +35,6 @@ function shareConnectionPool(client: PubNub): void {
   // changes the client keeps its own pool and only runs slower.
   const transport = (client as unknown as Pooled).nodeTransport;
   if (!transport) return;
-  // The pool of a client built with keepAlive false does not reuse sockets, so the shared one comes from a keep-alive client
-  // that is never used. The helper clients stay keepAlive false because the SDK refuses setProxy on a keepAlive client.
   if (!sharedPool) {
     const { publishKey, subscribeKey } = keysOf('open');
     const donor = new PubNub({ publishKey, subscribeKey, userId: 'pool-donor', keepAlive: true });

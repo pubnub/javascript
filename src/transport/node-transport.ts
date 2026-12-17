@@ -518,14 +518,6 @@ export class NodeTransport implements Transport {
       if (typeof settings.maxSockets === 'number') options.connections = settings.maxSockets;
       if (typeof settings.keepAliveMsecs === 'number') keepAliveInitialDelay = settings.keepAliveMsecs;
     } else {
-      // Keep-alive disabled. `pipelining: 0` disables HTTP/1.1 request pipelining (undici's documented
-      // replacement for the removed `keepAlive: false`).
-      //
-      // unlike `node-fetch`'s `http.Agent({keepAlive:
-      // false})` — which sent `Connection: close` and used a fresh socket per request — `undici`
-      // always pools and reuses sockets. We intentionally accept this connection reuse: it is a
-      // transparent latency improvement with no observable effect on the SDK's public API. We do NOT
-      // try to force per-request socket teardown.
       options.pipelining = 0;
     }
 
