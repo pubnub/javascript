@@ -96,7 +96,8 @@ export type TransportRequest = {
   /**
    * For how long (in seconds) request should wait response from the server.
    *
-   * @default `10` seconds.
+   * The client sets it from `transactionalRequestTimeout` (`15` seconds by default), `subscribeRequestTimeout`
+   * (`310` seconds by default) or `fileRequestTimeout` (`300` seconds by default), depending on the request.
    */
   timeout: number;
 
@@ -116,4 +117,13 @@ export type TransportRequest = {
    * Unique request identifier.
    */
   identifier: string;
+
+  /**
+   * Whether the configured retry policy can retry the request.
+   *
+   * @default `true`
+   *
+   * @internal
+   */
+  retriable?: boolean;
 };

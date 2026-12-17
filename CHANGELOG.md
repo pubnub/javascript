@@ -1,3 +1,12 @@
+## v15.0.0
+December 17 2026
+
+#### Added
+- **BREAKING CHANGES**: Added Endpoint.PresenceHeartbeat, Endpoint.PresenceLeave to specify presence heartbeat and leave endpoint for retry configuration, default retry will attempt presence heartbeat and leave retries.
+
+#### Fixed
+- Fixes issue of mixing channels and groups in reconnect(), disconnect() call. Fixed the following issues reported by [@jasonkuhrt](https://github.com/jasonkuhrt) and [@jasonkuhrt](https://github.com/jasonkuhrt): [#578](https://github.com/pubnub/javascript/issues/578) and [#577](https://github.com/pubnub/javascript/issues/577).
+
 ## v14.1.0
 December 03 2026
 
