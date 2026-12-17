@@ -9712,15 +9712,8 @@
 	        }
 	    }
 	    unsubscribe({ channels = [], channelGroups = [] }) {
-	        // A name which already is a presence channel or group (`<name>-pnpres`) doesn't get the suffix a second time.
-	        const withPresenceNames = (names) => [
-	            ...names,
-	            ...names.filter((name) => !name.endsWith('-pnpres')).map((name) => `${name}-pnpres`),
-	        ];
-	        const channelsToRemove = withPresenceNames(channels);
-	        const groupsToRemove = withPresenceNames(channelGroups);
-	        const filteredChannels = this.channels.filter((c) => !channelsToRemove.includes(c));
-	        const filteredGroups = this.groups.filter((g) => !groupsToRemove.includes(g));
+	        const filteredChannels = this.channels.filter((channel) => !channels.includes(channel));
+	        const filteredGroups = this.groups.filter((group) => !channelGroups.includes(group));
 	        if (filteredChannels.length !== this.channels.length || filteredGroups.length !== this.groups.length) {
 	            const channelsToLeave = Array.from(new Set(this.channels.filter((c) => channels.includes(c))));
 	            const groupsToLeave = Array.from(new Set(this.groups.filter((g) => channelGroups.includes(g))));
@@ -10156,10 +10149,9 @@
 	     * @returns Receiver instance with updated channels and channel groups.
 	     */
 	    remove(input) {
-	        if (input._channelGroups.size > 0)
-	            this._channelGroups = new Set([...this._channelGroups].filter((value) => !input._channelGroups.has(value)));
-	        if (input._channels.size > 0)
-	            this._channels = new Set([...this._channels].filter((value) => !input._channels.has(value)));
+	        input._channelGroups.forEach((group) => this._channelGroups.delete(group));
+	        input._channels.forEach((channel) => this._channels.delete(channel));
+	        this.isEmpty = this._channels.size === 0 && this._channelGroups.size === 0;
 	        return this;
 	    }
 	    /**
@@ -10655,8 +10647,13 @@
 	        this.subscriptions.splice(index, 1);
 	        if (!clone)
 	            subscription.state.removeParentState(this);
-	        // Update subscription input.
-	        this.subscriptionInput.remove(subscription.state.subscriptionInput);
+	        const removed = new SubscriptionInput(subscription.state.subscriptionInput);
+	        for (const remaining of this.subscriptions) {
+	            removed.remove(remaining.state.subscriptionInput);
+	            if (removed.isEmpty)
+	                return;
+	        }
+	        this.subscriptionInput.remove(removed);
 	    }
 	    /**
 	     * Remove any registered subscription object.
@@ -10774,7 +10771,7 @@
 	    subscriptionInput(forUnsubscribe = false) {
 	        let subscriptionInput = this.state.subscriptionInput;
 	        this.state.subscriptions.forEach((subscription) => {
-	            if (forUnsubscribe && subscription.state.entity.subscriptionsCount > 0)
+	            if (forUnsubscribe && subscription.subscriptionInput(true).isEmpty)
 	                subscriptionInput = subscriptionInput.without(subscription.state.subscriptionInput);
 	        });
 	        return subscriptionInput;
@@ -10983,8 +10980,11 @@
 	     * @internal
 	     */
 	    unregister(subscriptions) {
-	        const activeSubscriptions = (subscriptions !== null && subscriptions !== void 0 ? subscriptions : this.state.subscriptions);
-	        activeSubscriptions.forEach(({ state }) => state.entity.decreaseSubscriptionCount(this.state.id));
+	        const activeSubscriptions = subscriptions !== null && subscriptions !== void 0 ? subscriptions : this.state.subscriptions;
+	        activeSubscriptions.forEach(({ state }) => {
+	            if (!subscriptions || !this.state.subscriptions.some((remaining) => remaining.state.entity === state.entity))
+	                state.entity.decreaseSubscriptionCount(this.state.id);
+	        });
 	        this.state.client.logger.trace(this.subscriptionType, () => {
 	            if (!subscriptions) {
 	                return {
@@ -11156,7 +11156,7 @@
 	     * @internal
 	     */
 	    subscriptionInput(forUnsubscribe = false) {
-	        if (forUnsubscribe && this.state.entity.subscriptionsCount > 0)
+	        if (forUnsubscribe && this.state.subscriptionInput.length === 1 && this.state.entity.subscriptionsCount > 0)
 	            return new SubscriptionInput({});
 	        return this.state.subscriptionInput;
 	    }
@@ -19407,7 +19407,7 @@
 	                            details = "Can't unregister event handle capable because entities still in use:";
 	                        return { messageType: 'object', message: { entities: _entitiesInUse }, details };
 	                    });
-	                    subscriptionInput.remove(new SubscriptionInput({ channels: _channelsInUse, channelGroups: _channelGroupsInUse }));
+	                    subscriptionInput = subscriptionInput.without(new SubscriptionInput({ channels: _channelsInUse, channelGroups: _channelGroupsInUse }));
 	                    if (subscriptionInput.isEmpty)
 	                        return;
 	                }
