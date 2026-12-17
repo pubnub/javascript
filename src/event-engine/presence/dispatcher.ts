@@ -5,7 +5,8 @@
  */
 
 import { PrivateClientConfiguration } from '../../core/interfaces/configuration';
-import { Payload, ResultCallback } from '../../core/types/api';
+import { Payload, ResultCallback, StatusCallback } from '../../core/types/api';
+import { PresenceAnnouncements } from '../../core/components/presence-announcements';
 import StatusCategory from '../../core/constants/categories';
 import { asyncHandler, Dispatcher, Engine } from '../core';
 import PNOperations from '../../core/constants/operations';
@@ -24,8 +25,13 @@ export type Dependencies = {
     parameters: Presence.CancelablePresenceHeartbeatParameters,
     callback?: ResultCallback<Presence.PresenceHeartbeatResponse>,
   ) => Promise<Presence.PresenceHeartbeatResponse | void>;
-  leave: (parameters: Presence.PresenceLeaveParameters) => void;
+  leave: (parameters: Presence.CancelablePresenceLeaveParameters, callback: StatusCallback) => void;
   heartbeatDelay: () => { cancelDelay: () => void; promise: Promise<void> };
+
+  /**
+   * Tracker of `leave` requests which haven't completed yet (shared with the client).
+   */
+  announcements: PresenceAnnouncements;
 
   config: PrivateClientConfiguration;
   presenceState: Record<string, Payload>;
@@ -47,8 +53,11 @@ export class PresenceEventEngineDispatcher extends Dispatcher<effects.Effects, D
 
     this.on(
       effects.heartbeat.type,
-      asyncHandler(async (payload, abortSignal, { heartbeat, presenceState, config }) => {
+      asyncHandler(async (payload, abortSignal, { heartbeat, presenceState, config, announcements }) => {
         abortSignal.throwIfAborted();
+
+        // This heartbeat announces presence on its channels and groups: a `leave` for them is stale now.
+        announcements.announceHeartbeat(payload.channels, payload.groups);
 
         try {
           const result = await heartbeat({
@@ -70,15 +79,15 @@ export class PresenceEventEngineDispatcher extends Dispatcher<effects.Effects, D
 
     this.on(
       effects.leave.type,
-      asyncHandler(async (payload, _, { leave, config }) => {
-        if (!config.suppressLeaveEvents) {
-          try {
-            leave({
-              channels: payload.channels,
-              channelGroups: payload.groups,
-            });
-          } catch (e) {}
-        }
+      asyncHandler(async (payload, _, { leave, config, announcements }) => {
+        if (config.suppressLeaveEvents) return;
+
+        announcements.announceLeave(
+          payload.channels,
+          payload.groups,
+          ({ channels, groups, abortSignal, retry }, done) =>
+            leave({ channels, channelGroups: groups, abortSignal, retry }, () => done()),
+        );
       }),
     );
 

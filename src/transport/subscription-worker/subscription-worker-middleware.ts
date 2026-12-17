@@ -274,6 +274,10 @@ export class SubscriptionWorkerMiddleware implements Transport {
     this.configuration.logger.debug('SubscriptionWorkerMiddleware', 'Process request with SharedWorker transport.');
 
     let controller: CancellationController | undefined;
+    let callbacks: { resolve: (value: TransportResponse) => void; reject: (value: Error) => void } | undefined;
+    // `send-request` is posted only after the async access token parse completes.
+    let sendRequestPosted = false;
+    let canceledBeforeSend = false;
     const sendRequestEvent: PubNubSubscriptionWorker.SendRequestEvent = {
       type: 'send-request',
       clientIdentifier: this.configuration.clientIdentifier,
@@ -285,6 +289,22 @@ export class SubscriptionWorkerMiddleware implements Transport {
     if (req.cancellable) {
       controller = {
         abort: () => {
+          if (canceledBeforeSend) return;
+
+          // Cancellation can run synchronously before `send-request` is posted. A `cancel-request` posted now would
+          // reach the worker first and be ignored, so the request would still be sent. Drop it locally instead.
+          if (!sendRequestPosted) {
+            canceledBeforeSend = true;
+
+            if (callbacks && this.callbacks!.get(req.identifier) === callbacks) this.callbacks!.delete(req.identifier);
+            if (callbacks) {
+              const error = new Error('Aborted');
+              error.name = 'AbortError';
+              callbacks.reject(PubNubAPIError.create(error));
+            }
+            return;
+          }
+
           const cancelRequest: PubNubSubscriptionWorker.CancelRequestEvent = {
             type: 'cancel-request',
             clientIdentifier: this.configuration.clientIdentifier,
@@ -303,12 +323,18 @@ export class SubscriptionWorkerMiddleware implements Transport {
       new Promise((resolve, reject) => {
         // Associate Promise resolution / reject with a request identifier for future usage in
         //  the `onmessage ` handler block to return results.
-        this.callbacks!.set(req.identifier, { resolve, reject });
+        callbacks = { resolve, reject };
+        this.callbacks!.set(req.identifier, callbacks);
 
         // Trigger request processing by Service Worker.
         this.parsedAccessTokenForRequest(req)
           .then((accessToken) => (sendRequestEvent.preProcessedToken = accessToken))
-          .then(() => this.scheduleEventPost(sendRequestEvent));
+          .then(() => {
+            if (canceledBeforeSend) return;
+
+            sendRequestPosted = true;
+            this.scheduleEventPost(sendRequestEvent);
+          });
       }),
       controller,
     ];
