@@ -3173,7 +3173,8 @@ export class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    * @param callback - Request completion handler callback.
@@ -3183,7 +3184,8 @@ export class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate an access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    *
@@ -3194,7 +3196,8 @@ export class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate an access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    * @param [callback] - Request completion handler callback.
