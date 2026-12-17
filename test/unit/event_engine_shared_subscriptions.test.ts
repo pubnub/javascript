@@ -450,19 +450,125 @@ describe('EventEngine shared subscriptions', () => {
     await expectNothingSubscribed();
     expectLeaves([{ groups: ['cg1'] }, { channels: ['ch1'] }, { groups: ['cg2'] }, { groups: ['cg1'] }]);
   });
+
+  for (const presenceFirst of [true, false]) {
+    it(`keeps all names of the resubscribed ${presenceFirst ? 'presence' : 'messages'} subscription after its peer leaves`, async () => {
+      const messages = pubnub.channel('room').subscription();
+      const presence = pubnub.channel('room').subscription({ receivePresenceEvents: true });
+      const [first, last] = presenceFirst ? [presence, messages] : [messages, presence];
+
+      messages.subscribe();
+      presence.subscribe();
+      await settle();
+
+      first.unsubscribe();
+      await settle();
+      first.subscribe();
+      await settle();
+      expectSubscribed({ channels: ['room', 'room-pnpres'] });
+
+      last.unsubscribe();
+      await settle();
+      expectSubscribed({ channels: presenceFirst ? ['room', 'room-pnpres'] : ['room'] });
+      expectLeaves([]);
+
+      first.unsubscribe();
+      await settle();
+      await expectNothingSubscribed();
+      expectLeaves([{ channels: ['room'] }]);
+    });
+  }
+
+  it('keeps a presence subscription shared by two sets until both sets unsubscribe', async () => {
+    const presence = pubnub.channel('room').subscription({ receivePresenceEvents: true });
+    const setA = presence.addSubscription(pubnub.channel('a').subscription());
+    const setB = presence.addSubscription(pubnub.channel('b').subscription());
+
+    setA.subscribe();
+    setB.subscribe();
+    await settle();
+    expectSubscribed({ channels: ['a', 'b', 'room', 'room-pnpres'] });
+
+    setA.unsubscribe();
+    await settle();
+    expectSubscribed({ channels: ['b', 'room', 'room-pnpres'] });
+    expectLeaves([{ channels: ['a'] }]);
+
+    setB.unsubscribe();
+    await settle();
+    await expectNothingSubscribed();
+    expectLeaves([{ channels: ['a'] }, { channels: ['b', 'room'] }]);
+  });
+
+  for (const presenceFirst of [true, false]) {
+    it(`releases overlapping channel group subscriptions with ${presenceFirst ? 'presence' : 'messages'} unsubscribed first`, async () => {
+      const messages = pubnub.channelGroup('group').subscription();
+      const presence = pubnub.channelGroup('group').subscription({ receivePresenceEvents: true });
+      const [first, last] = presenceFirst ? [presence, messages] : [messages, presence];
+
+      messages.subscribe();
+      presence.subscribe();
+      await settle();
+      expectSubscribed({ groups: ['group', 'group-pnpres'] });
+
+      first.unsubscribe();
+      await settle();
+      expectSubscribed({ groups: presenceFirst ? ['group'] : ['group', 'group-pnpres'] });
+      expectLeaves([]);
+
+      last.unsubscribe();
+      await settle();
+      await expectNothingSubscribed();
+      expectLeaves([{ groups: ['group'] }]);
+    });
+  }
+
+  // Known issue: `unsubscribeAll()` invalidates subscriptions without decreasing their entities' subscription counts,
+  // so a later single-name subscription on the same entity is treated as still in use and never released.
+  it.skip('releases a channel subscribed by a new subscription after unsubscribeAll()', async () => {
+    const before = pubnub.channel('room').subscription();
+    before.subscribe();
+    await settle();
+    expectSubscribed({ channels: ['room'] });
+
+    pubnub.unsubscribeAll();
+    await settle();
+    await expectNothingSubscribed();
+
+    const after = pubnub.channel('room').subscription();
+    after.subscribe();
+    await settle();
+    expectSubscribed({ channels: ['room'] });
+
+    after.unsubscribe();
+    await settle();
+    await expectNothingSubscribed();
+    expectLeaves([{ channels: ['room'] }, { channels: ['room'] }]);
+  });
 });
 
 describe('Legacy manager shared subscriptions', () => {
   let pubnub: PubNub;
+  let leaves: string[][];
 
   beforeEach(() => {
+    leaves = [];
     pubnub = new PubNub({
       subscribeKey: 'offline',
       userId: 'shared-subscriptions-test',
       enableEventEngine: false,
       retryConfiguration: PubNub.NoneRetryPolicy(),
     });
-    sinon.stub(pubnub as unknown as ClientInternals, 'sendRequest');
+    sinon.stub(pubnub as unknown as ClientInternals, 'sendRequest').callsFake((request) => {
+      if (request.operation() !== RequestOperation.PNUnsubscribeOperation) return;
+      const [, channels] = request.request().path.match(/\/channel\/([^/]+)\/leave$/) ?? [];
+      leaves.push(
+        channels
+          .split(',')
+          .map((name) => decodeURIComponent(name))
+          .sort(),
+      );
+    });
   });
 
   afterEach(() => {
@@ -482,9 +588,29 @@ describe('Legacy manager shared subscriptions', () => {
 
       first.unsubscribe();
       const remaining = pubnub.getSubscribedChannels().sort();
+      const leavesAfterFirst = [...leaves];
       last.unsubscribe();
       assert.deepStrictEqual(pubnub.getSubscribedChannels(), []);
       assert.deepStrictEqual(remaining, presenceFirst ? ['room'] : ['room', 'room-pnpres']);
+      assert.deepStrictEqual(leavesAfterFirst, []);
+      assert.deepStrictEqual(leaves, [['room']]);
     });
   }
+
+  it('keeps the message subscription when removing its presence peer from the same set', () => {
+    const messages = pubnub.channel('room').subscription();
+    const presence = pubnub.channel('room').subscription({ receivePresenceEvents: true });
+    const set = messages.addSubscription(presence);
+
+    set.subscribe();
+    assert.deepStrictEqual(pubnub.getSubscribedChannels().sort(), ['room', 'room-pnpres']);
+
+    set.removeSubscription(presence);
+    assert.deepStrictEqual(pubnub.getSubscribedChannels(), ['room']);
+    assert.deepStrictEqual(leaves, []);
+
+    set.unsubscribe();
+    assert.deepStrictEqual(pubnub.getSubscribedChannels(), []);
+    assert.deepStrictEqual(leaves, [['room']]);
+  });
 });
