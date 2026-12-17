@@ -246,7 +246,7 @@ export const makeConfiguration = (
       return base.PubNubFile;
     },
     get version(): string {
-      return '14.1.0';
+      return '15.0.0';
     },
     getVersion(): string {
       return this.version;
