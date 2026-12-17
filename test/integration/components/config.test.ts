@@ -134,14 +134,21 @@ describe('components/config', () => {
         assert(warnStub.notCalled);
       });
 
-      it('keeps but warns about heartbeatInterval at or above two thirds of presenceTimeout', () => {
+      it('does not warn about heartbeatInterval at exactly two thirds of presenceTimeout', () => {
+        const configuration = create({ presenceTimeout: 30, heartbeatInterval: 20 });
+        assert.equal(configuration.getHeartbeatInterval(), 20);
+        assert(warnStub.notCalled);
+      });
+
+      it('keeps but warns about heartbeatInterval above two thirds of presenceTimeout', () => {
         const configuration = create({ presenceTimeout: 30, heartbeatInterval: 25 });
         assert.equal(configuration.getHeartbeatInterval(), 25);
         assert(warnStub.calledOnce);
         assert.equal(
           warnStub.firstCall.args[0],
-          'WARNING: Recommended heartbeat interval is less than two thirds of presence timeout (less than 20 seconds ' +
-            'for presence timeout of 30 seconds). Current heartbeat interval: 25 seconds.',
+          'WARNING: Heartbeat interval (25 seconds) is above the recommended value of two thirds of presence timeout ' +
+            '(20 seconds for presence timeout of 30 seconds). A delayed or failed heartbeat may cause a presence ' +
+            'timeout.',
         );
       });
 
