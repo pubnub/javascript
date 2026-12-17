@@ -236,7 +236,7 @@ export class Subscription extends SubscriptionBase {
    * @internal
    */
   override invalidate(forDestroy: boolean = false) {
-    if (forDestroy) this.state.entity.decreaseSubscriptionCount(this.state.id);
+    this.state.entity.decreaseSubscriptionCount(this.state.id);
     this.handledUpdates.splice(0, this.handledUpdates.length);
     super.invalidate(forDestroy);
   }

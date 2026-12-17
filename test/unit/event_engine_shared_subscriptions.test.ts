@@ -523,9 +523,7 @@ describe('EventEngine shared subscriptions', () => {
     });
   }
 
-  // Known issue: `unsubscribeAll()` invalidates subscriptions without decreasing their entities' subscription counts,
-  // so a later single-name subscription on the same entity is treated as still in use and never released.
-  it.skip('releases a channel subscribed by a new subscription after unsubscribeAll()', async () => {
+  it('releases a channel subscribed by a new subscription after unsubscribeAll()', async () => {
     const before = pubnub.channel('room').subscription();
     before.subscribe();
     await settle();
@@ -544,6 +542,62 @@ describe('EventEngine shared subscriptions', () => {
     await settle();
     await expectNothingSubscribed();
     expectLeaves([{ channels: ['room'] }, { channels: ['room'] }]);
+  });
+
+  it('releases a subscription set created after unsubscribeAll()', async () => {
+    pubnub.channel('room').subscription().subscribe();
+    await settle();
+
+    pubnub.unsubscribeAll();
+    await settle();
+    await expectNothingSubscribed();
+
+    const set = pubnub.subscriptionSet({ channels: ['room', 'x'] });
+    set.subscribe();
+    await settle();
+    expectSubscribed({ channels: ['room', 'x'] });
+
+    set.unsubscribe();
+    await settle();
+    await expectNothingSubscribed();
+    expectLeaves([{ channels: ['room'] }, { channels: ['room', 'x'] }]);
+  });
+
+  it('releases a resubscribed subscription object after unsubscribeAll()', async () => {
+    const subscription = pubnub.channel('room').subscription();
+    subscription.subscribe();
+    await settle();
+
+    pubnub.unsubscribeAll();
+    await settle();
+    await expectNothingSubscribed();
+
+    subscription.subscribe();
+    await settle();
+    expectSubscribed({ channels: ['room'] });
+
+    subscription.unsubscribe();
+    await settle();
+    await expectNothingSubscribed();
+    expectLeaves([{ channels: ['room'] }, { channels: ['room'] }]);
+  });
+
+  it('does not restore channels released by unsubscribeAll() on the next subscribe()', async () => {
+    pubnub.subscribe({ channels: ['a'] });
+    await settle();
+
+    pubnub.unsubscribeAll();
+    await settle();
+    await expectNothingSubscribed();
+
+    pubnub.subscribe({ channels: ['b'] });
+    await settle();
+    expectSubscribed({ channels: ['b'] });
+
+    pubnub.unsubscribe({ channels: ['b'] });
+    await settle();
+    await expectNothingSubscribed();
+    expectLeaves([{ channels: ['a'] }, { channels: ['b'] }]);
   });
 });
 
@@ -612,5 +666,39 @@ describe('Legacy manager shared subscriptions', () => {
     set.unsubscribe();
     assert.deepStrictEqual(pubnub.getSubscribedChannels(), []);
     assert.deepStrictEqual(leaves, [['room']]);
+  });
+
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+
+  it('releases a channel subscribed by a new subscription after unsubscribeAll()', async () => {
+    pubnub.channel('room').subscription().subscribe();
+    pubnub.unsubscribeAll();
+    await settle();
+    assert.deepStrictEqual(pubnub.getSubscribedChannels(), []);
+
+    const after = pubnub.channel('room').subscription();
+    after.subscribe();
+    assert.deepStrictEqual(pubnub.getSubscribedChannels(), ['room']);
+
+    after.unsubscribe();
+    await settle();
+    assert.deepStrictEqual(pubnub.getSubscribedChannels(), []);
+    assert.deepStrictEqual(leaves, [['room'], ['room']]);
+  });
+
+  it('does not restore channels released by unsubscribeAll() on the next subscribe()', async () => {
+    pubnub.subscribe({ channels: ['a'] });
+    pubnub.unsubscribeAll();
+    await settle();
+
+    pubnub.subscribe({ channels: ['b'] });
+    assert.deepStrictEqual(pubnub.getSubscribedChannels(), ['b']);
+
+    pubnub.unsubscribe({ channels: ['b'] });
+    await settle();
+    assert.deepStrictEqual(pubnub.getSubscribedChannels(), []);
+    assert.deepStrictEqual(leaves, [['a'], ['b']]);
   });
 });

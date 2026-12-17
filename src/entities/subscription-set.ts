@@ -281,10 +281,8 @@ export class SubscriptionSet extends SubscriptionBase {
     const subscriptions = forDestroy ? this.state.subscriptions.slice(0) : this.state.subscriptions;
 
     subscriptions.forEach((subscription) => {
-      if (forDestroy) {
-        subscription.state.entity.decreaseSubscriptionCount(this.state.id);
-        subscription.removeParentSet(this);
-      }
+      subscription.state.entity.decreaseSubscriptionCount(this.state.id);
+      if (forDestroy) subscription.removeParentSet(this);
 
       subscription.invalidate(forDestroy);
     });

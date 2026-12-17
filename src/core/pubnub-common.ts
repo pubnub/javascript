@@ -1981,8 +1981,11 @@ export class PubNubCore<
       this.logger.debug('PubNub', 'Unsubscribe all channels and groups');
 
       // Keeping a subscription set instance after invalidation so to make it possible to deliver the expected
-      // disconnection status.
-      if (this._globalSubscriptionSet) this._globalSubscriptionSet.invalidate(false);
+      // disconnection status. Its members are released so the next `subscribe()` doesn't restore them.
+      if (this._globalSubscriptionSet) {
+        this._globalSubscriptionSet.invalidate(false);
+        this._globalSubscriptionSet.removeSubscriptions(this._globalSubscriptionSet.subscriptions);
+      }
 
       Object.values(this.eventHandleCapable).forEach((subscription) => subscription.invalidate(false));
       this.eventHandleCapable = {};
