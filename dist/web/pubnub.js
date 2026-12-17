@@ -3329,6 +3329,10 @@
 	            return this.configuration.transport.makeSendable(req);
 	        this.configuration.logger.debug('SubscriptionWorkerMiddleware', 'Process request with SharedWorker transport.');
 	        let controller;
+	        let callbacks;
+	        // `send-request` is posted only after the async access token parse completes.
+	        let sendRequestPosted = false;
+	        let canceledBeforeSend = false;
 	        const sendRequestEvent = {
 	            type: 'send-request',
 	            clientIdentifier: this.configuration.clientIdentifier,
@@ -3339,6 +3343,21 @@
 	        if (req.cancellable) {
 	            controller = {
 	                abort: () => {
+	                    if (canceledBeforeSend)
+	                        return;
+	                    // Cancellation can run synchronously before `send-request` is posted. A `cancel-request` posted now would
+	                    // reach the worker first and be ignored, so the request would still be sent. Drop it locally instead.
+	                    if (!sendRequestPosted) {
+	                        canceledBeforeSend = true;
+	                        if (callbacks && this.callbacks.get(req.identifier) === callbacks)
+	                            this.callbacks.delete(req.identifier);
+	                        if (callbacks) {
+	                            const error = new Error('Aborted');
+	                            error.name = 'AbortError';
+	                            callbacks.reject(PubNubAPIError.create(error));
+	                        }
+	                        return;
+	                    }
 	                    const cancelRequest = {
 	                        type: 'cancel-request',
 	                        clientIdentifier: this.configuration.clientIdentifier,
@@ -3355,11 +3374,17 @@
 	            new Promise((resolve, reject) => {
 	                // Associate Promise resolution / reject with a request identifier for future usage in
 	                //  the `onmessage ` handler block to return results.
-	                this.callbacks.set(req.identifier, { resolve, reject });
+	                callbacks = { resolve, reject };
+	                this.callbacks.set(req.identifier, callbacks);
 	                // Trigger request processing by Service Worker.
 	                this.parsedAccessTokenForRequest(req)
 	                    .then((accessToken) => (sendRequestEvent.preProcessedToken = accessToken))
-	                    .then(() => this.scheduleEventPost(sendRequestEvent));
+	                    .then(() => {
+	                    if (canceledBeforeSend)
+	                        return;
+	                    sendRequestPosted = true;
+	                    this.scheduleEventPost(sendRequestEvent);
+	                });
 	            }),
 	            controller,
 	        ];
@@ -4342,6 +4367,23 @@
 	 * @internal
 	 */
 	const NON_RETRIABLE_STATUS_CODES = [404, 409, 412];
+	/**
+	 * Presence heartbeat request path.
+	 *
+	 * Matched strictly so `here now` for a channel named `heartbeat` or `get presence state` for a `heartbeat` user ID stay
+	 * in {@link Endpoint.Presence}. The channel segment can be empty or `,` when only channel groups are used.
+	 *
+	 * @internal
+	 */
+	const HEARTBEAT_PATH = /^\/v2\/presence\/sub-key\/[^/]+\/channel\/[^/]*\/heartbeat$/;
+	/**
+	 * Presence leave request path.
+	 *
+	 * Matched strictly for the same reason as {@link HEARTBEAT_PATH}.
+	 *
+	 * @internal
+	 */
+	const LEAVE_PATH = /^\/v2\/presence\/sub-key\/[^/]+\/channel\/[^/]*\/leave$/;
 	// --------------------------------------------------------
 	// ------------------------ Types -------------------------
 	// --------------------------------------------------------
@@ -4382,9 +4424,28 @@
 	     * - `set presence state`
 	     * - `here now`
 	     * - `where now`
-	     * - `heartbeat`
+	     *
+	     * **Note:** `heartbeat` and `leave` aren't part of this group. Use {@link Endpoint.PresenceHeartbeat} and
+	     * {@link Endpoint.PresenceLeave} to control their retry.
 	     */
 	    Endpoint["Presence"] = "PresenceEndpoint";
+	    /**
+	     * The endpoint to announce `user_id` presence on channels and channel groups.
+	     *
+	     * This is related to the following functionality:
+	     * - `heartbeat`
+	     */
+	    Endpoint["PresenceHeartbeat"] = "PresenceHeartbeatEndpoint";
+	    /**
+	     * The endpoint to announce that `user_id` left channels and channel groups.
+	     *
+	     * This is related to the following functionality:
+	     * - `leave` (sent on `unsubscribe`)
+	     *
+	     * **Note:** With the event engine, a `leave` that is waiting for a retry is cancelled for channels and groups on
+	     * which presence is announced again (subscribed again) before it is sent.
+	     */
+	    Endpoint["PresenceLeave"] = "PresenceLeaveEndpoint";
 	    /**
 	     * The endpoint to access and manage files in channel-specific storage.
 	     *
@@ -4578,6 +4639,10 @@
 	        endpoint = Endpoint.Subscribe;
 	    else if (req.path.startsWith('/publish/') || req.path.startsWith('/signal/'))
 	        endpoint = Endpoint.MessageSend;
+	    else if (HEARTBEAT_PATH.test(req.path))
+	        endpoint = Endpoint.PresenceHeartbeat;
+	    else if (LEAVE_PATH.test(req.path))
+	        endpoint = Endpoint.PresenceLeave;
 	    else if (req.path.startsWith('/v2/presence'))
 	        endpoint = Endpoint.Presence;
 	    else if (req.path.startsWith('/v2/history') || req.path.startsWith('/v3/history'))
@@ -4807,6 +4872,7 @@
 	    var _a, _b, _c, _d;
 	    // Set the default retry policy for subscribing (if new subscribe logic not used).
 	    if (!base.retryConfiguration && base.enableEventEngine) {
+	        // Only `Endpoint.Subscribe`, `Endpoint.PresenceHeartbeat` and `Endpoint.PresenceLeave` are retried by default.
 	        base.retryConfiguration = RetryPolicy.ExponentialRetryPolicy({
 	            minimumDelay: 2,
 	            maximumDelay: 150,
@@ -4943,7 +5009,7 @@
 	            return base.PubNubFile;
 	        },
 	        get version() {
-	            return '14.1.0';
+	            return '15.0.0';
 	        },
 	        getVersion() {
 	            return this.version;
@@ -5371,40 +5437,64 @@
 	        if (retryPolicy !== undefined) {
 	            let retryTimeout;
 	            let activeCancellation;
+	            let rejectRetry;
 	            let canceled = false;
+	            let settled = false;
 	            let attempt = 0;
+	            const rejectCancelled = () => {
+	                if (settled)
+	                    return;
+	                settled = true;
+	                if (retryTimeout)
+	                    clearTimeout(retryTimeout);
+	                const error = new Error('Aborted');
+	                error.name = 'AbortError';
+	                rejectRetry === null || rejectRetry === void 0 ? void 0 : rejectRetry(PubNubAPIError.create(error));
+	            };
 	            const cancellation = {
 	                abort: (reason) => {
 	                    canceled = true;
 	                    if (retryTimeout)
 	                        clearTimeout(retryTimeout);
+	                    // Settle before aborting the active attempt so a late success or another retry cannot win.
+	                    rejectCancelled();
 	                    if (activeCancellation)
 	                        activeCancellation.abort(reason);
 	                },
 	            };
 	            const retryableRequest = new Promise((resolve, reject) => {
+	                rejectRetry = reject;
 	                const trySendRequest = () => {
-	                    // Check whether the request already has been canceled and there is no retry should proceed.
-	                    if (canceled)
+	                    // A retry callback can already be queued when cancel runs. Do not send it.
+	                    if (canceled || settled) {
+	                        rejectCancelled();
 	                        return;
+	                    }
 	                    const [attemptPromise, attemptCancellation] = transport.makeSendable(this.request(req));
 	                    activeCancellation = attemptCancellation;
 	                    const responseHandler = (res, error) => {
+	                        if (canceled || settled) {
+	                            rejectCancelled();
+	                            return;
+	                        }
 	                        let delay = -1;
-	                        // Retry ability (error category, HTTP status code, excluded endpoints and attempts count) is entirely
-	                        // decided by the retry policy.
-	                        if (retryPolicy.shouldRetry(req, res, error === null || error === void 0 ? void 0 : error.category, attempt + 1, error === null || error === void 0 ? void 0 : error.statusCode))
+	                        // Retry ability (error category, HTTP status code, excluded endpoints and attempts count) is decided by the
+	                        // retry policy, unless the request has been made to be sent once only.
+	                        if (req.retriable !== false &&
+	                            retryPolicy.shouldRetry(req, res, error === null || error === void 0 ? void 0 : error.category, attempt + 1, error === null || error === void 0 ? void 0 : error.statusCode))
 	                            delay = retryPolicy.getDelay(attempt, res);
 	                        if (delay > 0) {
 	                            attempt++;
 	                            this.logger.warn('PubNubMiddleware', `HTTP request retry #${attempt} in ${delay}ms.`);
 	                            retryTimeout = setTimeout(() => trySendRequest(), delay);
 	                        }
-	                        else {
-	                            if (res)
-	                                resolve(res);
-	                            else if (error)
-	                                reject(error);
+	                        else if (res) {
+	                            settled = true;
+	                            resolve(res);
+	                        }
+	                        else if (error) {
+	                            settled = true;
+	                            reject(error);
 	                        }
 	                    };
 	                    attemptPromise
@@ -6911,6 +7001,82 @@
 	}
 
 	/**
+	 * Event Engine terminate signal listener module.
+	 *
+	 * @internal
+	 */
+	/**
+	 * @internal
+	 */
+	class Subject {
+	    constructor(sync = false) {
+	        this.sync = sync;
+	        this.listeners = new Set();
+	    }
+	    subscribe(listener) {
+	        this.listeners.add(listener);
+	        return () => {
+	            this.listeners.delete(listener);
+	        };
+	    }
+	    notify(event) {
+	        const wrapper = () => {
+	            this.listeners.forEach((listener) => {
+	                listener(event);
+	            });
+	        };
+	        if (this.sync) {
+	            wrapper();
+	        }
+	        else {
+	            setTimeout(wrapper, 0);
+	        }
+	    }
+	}
+
+	/**
+	 * Event Engine managed effects terminate signal module.
+	 *
+	 * @internal
+	 */
+	class AbortError extends Error {
+	    constructor() {
+	        super('The operation was aborted.');
+	        this.name = 'AbortError';
+	        Object.setPrototypeOf(this, new.target.prototype);
+	    }
+	}
+	/**
+	 * Event Engine stored effect processing cancellation signal.
+	 *
+	 * @internal
+	 */
+	class AbortSignal extends Subject {
+	    /**
+	     * Notify listeners inside `abort()`.
+	     *
+	     * Managed-effect cancellation has to stop an in-flight request, including a retry that is only
+	     * waiting, before the state machine dispatches the next effect.
+	     */
+	    constructor() {
+	        super(true);
+	        this._aborted = false;
+	    }
+	    get aborted() {
+	        return this._aborted;
+	    }
+	    throwIfAborted() {
+	        if (this._aborted) {
+	            throw new AbortError();
+	        }
+	    }
+	    abort() {
+	        this._aborted = true;
+	        this.notify(new AbortError());
+	    }
+	}
+
+	/**
 	 * Subscription manager module.
 	 *
 	 * @internal
@@ -6928,6 +7094,20 @@
 	        this.subscribeCall = subscribeCall;
 	        this.heartbeatCall = heartbeatCall;
 	        this.leaveCall = leaveCall;
+	        /**
+	         * Abort signal for the latest heartbeat request.
+	         *
+	         * Aborting it also cancels a heartbeat retry that is still waiting, so a retry can't announce presence after the
+	         * heartbeat loop stopped or channels were removed. It is cleared when the request completes, so a non-null value
+	         * means a heartbeat is still in flight or waiting for a retry.
+	         */
+	        this.heartbeatAbortSignal = null;
+	        /**
+	         * Whether a replacement for a cancelled heartbeat is queued to be sent.
+	         *
+	         * Several `unsubscribe` calls in a row share one replacement heartbeat.
+	         */
+	        this.heartbeatRestartScheduled = false;
 	        /**
 	         * Whether user code in event handlers requested disconnection or not.
 	         *
@@ -7037,12 +7217,15 @@
 	        let { channels, channelGroups } = parameters;
 	        const actualChannelGroups = new Set();
 	        const actualChannels = new Set();
+	        let heartbeatTargetsChanged = false;
 	        channels === null || channels === void 0 ? void 0 : channels.forEach((channel) => {
 	            if (channel in this.channels) {
 	                delete this.channels[channel];
 	                actualChannels.add(channel);
-	                if (channel in this.heartbeatChannels)
+	                if (channel in this.heartbeatChannels) {
 	                    delete this.heartbeatChannels[channel];
+	                    heartbeatTargetsChanged = true;
+	                }
 	            }
 	            if (channel in this.presenceState)
 	                delete this.presenceState[channel];
@@ -7055,8 +7238,10 @@
 	            if (group in this.channelGroups) {
 	                delete this.channelGroups[group];
 	                actualChannelGroups.add(group);
-	                if (group in this.heartbeatChannelGroups)
+	                if (group in this.heartbeatChannelGroups) {
 	                    delete this.heartbeatChannelGroups[group];
+	                    heartbeatTargetsChanged = true;
+	                }
 	            }
 	            if (group in this.presenceState)
 	                delete this.presenceState[group];
@@ -7065,6 +7250,9 @@
 	                actualChannelGroups.add(group);
 	            }
 	        });
+	        // A pending heartbeat (or its retry) still targets removed channels. Cancel it before `leave` is sent and replace
+	        // it for the remaining channels below, so they aren't left without a presence refresh until the next interval tick.
+	        const heartbeatPending = heartbeatTargetsChanged && this.abortHeartbeat();
 	        // There is no need to unsubscribe to empty list of data sources.
 	        if (actualChannels.size === 0 && actualChannelGroups.size === 0)
 	            return;
@@ -7103,6 +7291,8 @@
 	                    lastTimetoken }));
 	            });
 	        }
+	        if (heartbeatPending)
+	            this.scheduleHeartbeatRestart();
 	    }
 	    unsubscribeAll(isOffline = false) {
 	        this.disconnectedWhileHandledEvent = true;
@@ -7303,7 +7493,9 @@
 	        this.reconnect();
 	    }
 	    startHeartbeatTimer() {
-	        this.stopHeartbeatTimer();
+	        // A heartbeat which is still pending isn't cancelled here: with smart heartbeat no new one is sent right away, and
+	        // without it `sendHeartbeat` replaces the pending one.
+	        this.clearHeartbeatTimer();
 	        const heartbeatInterval = this.configuration.getHeartbeatInterval();
 	        if (!heartbeatInterval || heartbeatInterval === 0)
 	            return;
@@ -7318,10 +7510,73 @@
 	     * Stop timer which trigger {@link HeartbeatRequest} sending with configured presence intervals.
 	     */
 	    stopHeartbeatTimer() {
+	        this.heartbeatRestartScheduled = false;
+	        this.abortHeartbeat();
+	        this.clearHeartbeatTimer();
+	    }
+	    /**
+	     * Clear the heartbeat interval timer without cancelling a heartbeat which is still pending.
+	     *
+	     * @internal
+	     */
+	    clearHeartbeatTimer() {
 	        if (!this.heartbeatTimer)
 	            return;
 	        clearInterval(this.heartbeatTimer);
 	        this.heartbeatTimer = null;
+	    }
+	    /**
+	     * Replace a cancelled heartbeat once all synchronous `unsubscribe` calls are done.
+	     *
+	     * The replacement is skipped if the heartbeat loop has been stopped, a newer heartbeat already is pending, or there
+	     * are no channels and groups to announce presence on.
+	     *
+	     * @internal
+	     */
+	    scheduleHeartbeatRestart() {
+	        if (this.heartbeatRestartScheduled)
+	            return;
+	        this.heartbeatRestartScheduled = true;
+	        void Promise.resolve().then(() => {
+	            if (!this.heartbeatRestartScheduled)
+	                return;
+	            this.heartbeatRestartScheduled = false;
+	            if (this.heartbeatAbortSignal)
+	                return;
+	            if (Object.keys(this.heartbeatChannels).length === 0 && Object.keys(this.heartbeatChannelGroups).length === 0)
+	                return;
+	            this.restartHeartbeatTimer();
+	        });
+	    }
+	    /**
+	     * Send a heartbeat now and restart the heartbeat interval from this moment.
+	     *
+	     * Replaces a heartbeat that was cancelled before it succeeded (still in flight or waiting for a retry). The heartbeat
+	     * is sent even with smart heartbeat, because the cancelled one never refreshed presence.
+	     *
+	     * @internal
+	     */
+	    restartHeartbeatTimer() {
+	        // `sendHeartbeat` replaces a heartbeat which is still pending.
+	        this.clearHeartbeatTimer();
+	        const heartbeatInterval = this.configuration.getHeartbeatInterval();
+	        if (!heartbeatInterval || heartbeatInterval === 0)
+	            return;
+	        this.sendHeartbeat();
+	        this.heartbeatTimer = setInterval(() => this.sendHeartbeat(), heartbeatInterval * 1000);
+	    }
+	    /**
+	     * Cancel the latest heartbeat request, including a retry that is still waiting.
+	     *
+	     * @returns `true` if a heartbeat that hadn't completed yet (in flight or waiting for a retry) has been cancelled.
+	     */
+	    abortHeartbeat() {
+	        if (!this.heartbeatAbortSignal)
+	            return false;
+	        const abortSignal = this.heartbeatAbortSignal;
+	        this.heartbeatAbortSignal = null;
+	        abortSignal.abort();
+	        return true;
 	    }
 	    /**
 	     * Send heartbeat request.
@@ -7332,12 +7587,22 @@
 	        // There is no need to start heartbeat loop if there is no channels and groups to use.
 	        if (heartbeatChannels.length === 0 && heartbeatChannelGroups.length === 0)
 	            return;
+	        // A newer heartbeat replaces a previous one that is still waiting for a retry.
+	        this.abortHeartbeat();
+	        const abortSignal = new AbortSignal();
+	        this.heartbeatAbortSignal = abortSignal;
 	        this.heartbeatCall({
+	            abortSignal,
 	            channels: heartbeatChannels,
 	            channelGroups: heartbeatChannelGroups,
 	            heartbeat: this.configuration.getPresenceTimeout(),
 	            state: this.presenceState,
 	        }, (status) => {
+	            if (this.heartbeatAbortSignal === abortSignal)
+	                this.heartbeatAbortSignal = null;
+	            // Cancellation is requested by the SDK itself (stop, unsubscribe or a newer heartbeat), not a failure.
+	            if (status.category === StatusCategory$1.PNCancelledCategory)
+	                return;
 	            if (status.error && this.configuration.announceFailedHeartbeats)
 	                this.emitStatus(status);
 	            if (status.error && this.configuration.autoNetworkDetection && this.isOnline) {
@@ -8024,40 +8289,6 @@
 	}
 
 	/**
-	 * Event Engine terminate signal listener module.
-	 *
-	 * @internal
-	 */
-	/**
-	 * @internal
-	 */
-	class Subject {
-	    constructor(sync = false) {
-	        this.sync = sync;
-	        this.listeners = new Set();
-	    }
-	    subscribe(listener) {
-	        this.listeners.add(listener);
-	        return () => {
-	            this.listeners.delete(listener);
-	        };
-	    }
-	    notify(event) {
-	        const wrapper = () => {
-	            this.listeners.forEach((listener) => {
-	                listener(event);
-	            });
-	        };
-	        if (this.sync) {
-	            wrapper();
-	        }
-	        else {
-	            setTimeout(wrapper, 0);
-	        }
-	    }
-	}
-
-	/**
 	 * Event Engine Core state module.
 	 *
 	 * @internal
@@ -8323,42 +8554,6 @@
 	}
 
 	/**
-	 * Event Engine managed effects terminate signal module.
-	 *
-	 * @internal
-	 */
-	class AbortError extends Error {
-	    constructor() {
-	        super('The operation was aborted.');
-	        this.name = 'AbortError';
-	        Object.setPrototypeOf(this, new.target.prototype);
-	    }
-	}
-	/**
-	 * Event Engine stored effect processing cancellation signal.
-	 *
-	 * @internal
-	 */
-	class AbortSignal extends Subject {
-	    constructor() {
-	        super(...arguments);
-	        this._aborted = false;
-	    }
-	    get aborted() {
-	        return this._aborted;
-	    }
-	    throwIfAborted() {
-	        if (this._aborted) {
-	            throw new AbortError();
-	        }
-	    }
-	    abort() {
-	        this._aborted = true;
-	        this.notify(new AbortError());
-	    }
-	}
-
-	/**
 	 * Event Engine Core Effects handler module.
 	 *
 	 * @internal
@@ -8548,8 +8743,10 @@
 	class PresenceEventEngineDispatcher extends Dispatcher {
 	    constructor(engine, dependencies) {
 	        super(dependencies, dependencies.config.logger());
-	        this.on(heartbeat.type, asyncHandler((payload_1, abortSignal_1, _a) => __awaiter(this, [payload_1, abortSignal_1, _a], void 0, function* (payload, abortSignal, { heartbeat, presenceState, config }) {
+	        this.on(heartbeat.type, asyncHandler((payload_1, abortSignal_1, _a) => __awaiter(this, [payload_1, abortSignal_1, _a], void 0, function* (payload, abortSignal, { heartbeat, presenceState, config, announcements }) {
 	            abortSignal.throwIfAborted();
+	            // This heartbeat announces presence on its channels and groups: a `leave` for them is stale now.
+	            announcements.announceHeartbeat(payload.channels, payload.groups);
 	            try {
 	                const result = yield heartbeat(Object.assign(Object.assign({ abortSignal: abortSignal, channels: payload.channels, channelGroups: payload.groups }, (config.maintainPresenceState && { state: presenceState })), { heartbeat: config.presenceTimeout }));
 	                engine.transition(heartbeatSuccess(200));
@@ -8562,16 +8759,10 @@
 	                }
 	            }
 	        })));
-	        this.on(leave.type, asyncHandler((payload_1, _1, _a) => __awaiter(this, [payload_1, _1, _a], void 0, function* (payload, _, { leave, config }) {
-	            if (!config.suppressLeaveEvents) {
-	                try {
-	                    leave({
-	                        channels: payload.channels,
-	                        channelGroups: payload.groups,
-	                    });
-	                }
-	                catch (e) { }
-	            }
+	        this.on(leave.type, asyncHandler((payload_1, _1, _a) => __awaiter(this, [payload_1, _1, _a], void 0, function* (payload, _, { leave, config, announcements }) {
+	            if (config.suppressLeaveEvents)
+	                return;
+	            announcements.announceLeave(payload.channels, payload.groups, ({ channels, groups, abortSignal, retry }, done) => leave({ channels, channelGroups: groups, abortSignal, retry }, () => done()));
 	        })));
 	        this.on(wait.type, asyncHandler((_1, abortSignal_1, _a) => __awaiter(this, [_1, abortSignal_1, _a], void 0, function* (_, abortSignal, { heartbeatDelay }) {
 	            const { cancelDelay, promise } = heartbeatDelay();
@@ -9563,14 +9754,14 @@
 	            this.dependencies.leaveAll({ channels, groups: channelGroups, isOffline });
 	    }
 	    reconnect({ timetoken, region }) {
-	        const channelGroups = this.getSubscribedChannels();
+	        const channelGroups = this.getSubscribedChannelGroups();
 	        const channels = this.getSubscribedChannels();
 	        this.engine.transition(reconnect(timetoken, region));
 	        if (this.dependencies.presenceReconnect)
 	            this.dependencies.presenceReconnect({ channels, groups: channelGroups });
 	    }
 	    disconnect(isOffline = false) {
-	        const channelGroups = this.getSubscribedChannels();
+	        const channelGroups = this.getSubscribedChannelGroups();
 	        const channels = this.getSubscribedChannels();
 	        this.engine.transition(disconnect(isOffline));
 	        if (this.dependencies.presenceDisconnect)
@@ -11290,7 +11481,8 @@
 	 */
 	class PresenceLeaveRequest extends AbstractRequest {
 	    constructor(parameters) {
-	        super();
+	        // Cancellable, so a `leave` that is waiting for a retry can be dropped when presence is announced again.
+	        super({ cancellable: true });
 	        this.parameters = parameters;
 	        if (this.parameters.channelGroups)
 	            this.parameters.channelGroups = Array.from(new Set(this.parameters.channelGroups));
@@ -11299,6 +11491,13 @@
 	    }
 	    operation() {
 	        return RequestOperation$1.PNUnsubscribeOperation;
+	    }
+	    request() {
+	        const request = super.request();
+	        // Sent once only (for example, when the client is destroyed).
+	        if (this.parameters.retry === false)
+	            request.retriable = false;
+	        return request;
 	    }
 	    validate() {
 	        const { keySet: { subscribeKey }, channels = [], channelGroups = [], } = this.parameters;
@@ -11325,6 +11524,147 @@
 	        if (!channelGroups || channelGroups.length === 0)
 	            return {};
 	        return { 'channel-group': channelGroups.sort().join(',') };
+	    }
+	}
+
+	/**
+	 * Pending presence announcements module.
+	 *
+	 * @internal
+	 */
+	/**
+	 * Tracker of presence announcements (`leave` and one-time `heartbeat`) which haven't completed yet.
+	 *
+	 * With retries, an announcement can still be waiting when an opposite one is made for the same channels. The newer
+	 * announcement wins:
+	 * - a heartbeat supersedes pending `leave` requests, so a stale `leave` can't mark the user offline while it is
+	 *   subscribed again;
+	 * - a `leave` supersedes pending one-time heartbeats, so a stale heartbeat can't mark the user online after it left.
+	 *
+	 * A superseded request which also targets other channels or groups is replaced by a request for only those.
+	 *
+	 * **Note:** A request attempt that already is on the wire can't be taken back: cancelling it only drops its outcome.
+	 *
+	 * @internal
+	 */
+	class PresenceAnnouncements {
+	    constructor() {
+	        /**
+	         * Announcements which haven't completed yet.
+	         */
+	        this.pending = new Set();
+	        /**
+	         * Whether `leave` requests can be retried.
+	         *
+	         * Turned off by {@link finalizeLeaves} (explicit client destroy) and turned back on when presence is announced again.
+	         */
+	        this.leaveRetries = true;
+	    }
+	    /**
+	     * Announce presence on channels and groups.
+	     *
+	     * Pending `leave` requests for them are stale now and are superseded.
+	     *
+	     * @param channels - List of channels on which presence is announced.
+	     * @param groups - List of channel groups on which presence is announced.
+	     * @param [send] - Function which sends a one-time heartbeat to track. Omitted when heartbeat is managed elsewhere
+	     * (for example, by the presence event engine).
+	     */
+	    announceHeartbeat(channels, groups, send) {
+	        this.leaveRetries = true;
+	        this.supersede('leave', channels, groups);
+	        if (send)
+	            this.track('heartbeat', channels, groups, true, send);
+	    }
+	    /**
+	     * Announce `leave` from channels and groups.
+	     *
+	     * Pending one-time heartbeats for them are stale now and are superseded.
+	     *
+	     * @param channels - List of channels which should be left.
+	     * @param groups - List of channel groups which should be left.
+	     * @param send - Function which sends `leave` request.
+	     */
+	    announceLeave(channels, groups, send) {
+	        this.supersede('heartbeat', channels, groups);
+	        this.track('leave', channels, groups, this.leaveRetries, send);
+	    }
+	    /**
+	     * Cancel all pending one-time heartbeats.
+	     *
+	     * Used when the subscription stops, so presence isn't announced after it.
+	     */
+	    cancelHeartbeats() {
+	        for (const announcement of [...this.pending]) {
+	            if (announcement.kind !== 'heartbeat')
+	                continue;
+	            this.pending.delete(announcement);
+	            announcement.abortSignal.abort();
+	        }
+	    }
+	    /**
+	     * Send pending and upcoming `leave` requests without retries.
+	     *
+	     * Used when the client is destroyed, so `leave` retries don't keep it (or the process) alive. Each pending `leave` is
+	     * cancelled and sent once more without retries. `leave` retries are turned back on when presence is announced again.
+	     */
+	    finalizeLeaves() {
+	        this.leaveRetries = false;
+	        for (const announcement of [...this.pending]) {
+	            if (announcement.kind !== 'leave' || !announcement.retry)
+	                continue;
+	            this.pending.delete(announcement);
+	            announcement.abortSignal.abort();
+	            this.track('leave', announcement.channels, announcement.groups, false, announcement.send);
+	        }
+	    }
+	    /**
+	     * Send an announcement and track it until it completes.
+	     *
+	     * @param kind - Kind of announcement.
+	     * @param channels - List of channels for announcement.
+	     * @param groups - List of channel groups for announcement.
+	     * @param retry - Whether the request can be retried.
+	     * @param send - Function which sends announcement request.
+	     */
+	    track(kind, channels, groups, retry, send) {
+	        if (channels.length === 0 && groups.length === 0)
+	            return;
+	        const announcement = { kind, channels, groups, retry, send, abortSignal: new AbortSignal() };
+	        this.pending.add(announcement);
+	        try {
+	            send({ channels, groups, retry, abortSignal: announcement.abortSignal }, () => this.pending.delete(announcement));
+	        }
+	        catch (_a) {
+	            this.pending.delete(announcement);
+	        }
+	    }
+	    /**
+	     * Cancel the part of pending announcements of `kind` which targets the provided channels and groups.
+	     *
+	     * An announcement which also targets other channels or groups is replaced by one for only those.
+	     *
+	     * @param kind - Kind of announcements which should be superseded.
+	     * @param channels - List of channels used by a newer announcement.
+	     * @param groups - List of channel groups used by a newer announcement.
+	     */
+	    supersede(kind, channels, groups) {
+	        if (this.pending.size === 0 || (channels.length === 0 && groups.length === 0))
+	            return;
+	        const channelsSet = new Set(channels);
+	        const groupsSet = new Set(groups);
+	        for (const announcement of [...this.pending]) {
+	            if (announcement.kind !== kind)
+	                continue;
+	            const remainingChannels = announcement.channels.filter((channel) => !channelsSet.has(channel));
+	            const remainingGroups = announcement.groups.filter((group) => !groupsSet.has(group));
+	            if (remainingChannels.length === announcement.channels.length &&
+	                remainingGroups.length === announcement.groups.length)
+	                continue;
+	            this.pending.delete(announcement);
+	            announcement.abortSignal.abort();
+	            this.track(kind, remainingChannels, remainingGroups, announcement.retry, announcement.send);
+	        }
 	    }
 	}
 
@@ -17966,6 +18306,14 @@
 	         */
 	        this.eventHandleCapable = {};
 	        /**
+	         * Presence announcements (`leave` and one-time heartbeat) which haven't completed yet.
+	         *
+	         * With retries, a newer announcement supersedes an opposite one which is still waiting for the same channels.
+	         *
+	         * @internal
+	         */
+	        this.presenceAnnouncements = new PresenceAnnouncements();
+	        /**
 	         * Created entities.
 	         *
 	         * Map of entities which have been created to access.
@@ -17973,6 +18321,12 @@
 	         * @internal
 	         */
 	        this.entities = {};
+	        /**
+	         * Sender of tracked `leave` requests (used when presence isn't managed by the presence event engine).
+	         *
+	         * @internal
+	         */
+	        this.leaveSender = ({ channels, groups, abortSignal, retry }, done) => this.makeUnsubscribe({ channels, channelGroups: groups, abortSignal, retry }, () => done());
 	        this._configuration = configuration.configuration;
 	        this.cryptography = configuration.cryptography;
 	        this.tokenManager = configuration.tokenManager;
@@ -18010,13 +18364,14 @@
 	                                    }));
 	                                    return this.heartbeat(parameters, callback);
 	                                },
-	                                leave: (parameters) => {
+	                                leave: (parameters, callback) => {
 	                                    this.logger.trace('PresenceEventEngine', () => ({
 	                                        messageType: 'object',
 	                                        message: Object.assign({}, parameters),
 	                                        details: 'Leave with parameters:',
+	                                        ignoredKeys: ['abortSignal'],
 	                                    }));
-	                                    this.makeUnsubscribe(parameters, () => { });
+	                                    this.makeUnsubscribe(parameters, callback);
 	                                },
 	                                heartbeatDelay: () => {
 	                                    let cancelDelay = () => { };
@@ -18036,6 +18391,7 @@
 	                                    });
 	                                    return { cancelDelay, promise };
 	                                },
+	                                announcements: this.presenceAnnouncements,
 	                                emitStatus: (status) => this.emitStatus(status),
 	                                config: this._configuration,
 	                                presenceState: this.presenceState,
@@ -18169,7 +18525,7 @@
 	                            messageType: 'object',
 	                            message: Object.assign({}, parameters),
 	                            details: 'Heartbeat with parameters:',
-	                            ignoredKeys: ['crypto', 'timeout', 'keySet', 'getFileUrl'],
+	                            ignoredKeys: ['abortSignal', 'crypto', 'timeout', 'keySet', 'getFileUrl'],
 	                        }));
 	                        return this.heartbeat(parameters, callback);
 	                    }, (parameters, callback) => {
@@ -18739,6 +19095,10 @@
 	     */
 	    destroy(isOffline = false) {
 	        this.logger.info('PubNub', 'Destroying PubNub client.');
+	        // `leave` requests are sent once only, so their retries don't keep the client (or the process) alive. While
+	        // offline, they keep being retried so that `leave` is announced when the network is back.
+	        if (!isOffline)
+	            this.presenceAnnouncements.finalizeLeaves();
 	        {
 	            if (this._globalSubscriptionSet) {
 	                this._globalSubscriptionSet.invalidate(true);
@@ -19181,7 +19541,24 @@
 	                    statusCode: 200,
 	                });
 	            }
-	            this.sendRequest(new PresenceLeaveRequest({ channels, channelGroups, keySet: this._configuration.keySet }), callback);
+	            const { abortSignal, retry } = parameters;
+	            const request = new PresenceLeaveRequest(Object.assign({ channels,
+	                channelGroups, keySet: this._configuration.keySet }, (retry === false && { retry })));
+	            // Cancelling `leave` before it has been scheduled: nothing to send.
+	            if (abortSignal === null || abortSignal === void 0 ? void 0 : abortSignal.aborted) {
+	                return callback({
+	                    error: true,
+	                    operation: RequestOperation$1.PNUnsubscribeOperation,
+	                    category: StatusCategory$1.PNCancelledCategory,
+	                    statusCode: 0,
+	                });
+	            }
+	            const abortUnsubscribe = abortSignal === null || abortSignal === void 0 ? void 0 : abortSignal.subscribe(() => request.abort('Cancel superseded leave request'));
+	            this.sendRequest(request, (status) => {
+	                if (abortUnsubscribe)
+	                    abortUnsubscribe();
+	                callback(status);
+	            });
 	        }
 	    }
 	    /**
@@ -19792,6 +20169,11 @@
 	                    if (abortUnsubscribe)
 	                        abortUnsubscribe();
 	                    return response;
+	                }, (error) => {
+	                    // Detach on failure and cancellation too, not only on success.
+	                    if (abortUnsubscribe)
+	                        abortUnsubscribe();
+	                    throw error;
 	                });
 	            }
 	        });
@@ -19806,7 +20188,7 @@
 	     * @param parameters - List of channels and groups where `join` event should be sent.
 	     */
 	    join(parameters) {
-	        var _a, _b;
+	        var _a, _b, _c, _d;
 	        {
 	            this.logger.trace('PubNub', () => ({
 	                messageType: 'object',
@@ -19820,9 +20202,9 @@
 	            if (this.presenceEventEngine)
 	                this.presenceEventEngine.join(parameters);
 	            else {
-	                this.heartbeat(Object.assign(Object.assign({ channels: parameters.channels, channelGroups: parameters.groups }, (this._configuration.maintainPresenceState &&
-	                    this.presenceState &&
-	                    Object.keys(this.presenceState).length > 0 && { state: this.presenceState })), { heartbeat: this._configuration.getPresenceTimeout() }), () => { });
+	                this.presenceAnnouncements.announceHeartbeat((_c = parameters.channels) !== null && _c !== void 0 ? _c : [], (_d = parameters.groups) !== null && _d !== void 0 ? _d : [], this.oneTimeHeartbeatSender(() => !!this._configuration.maintainPresenceState &&
+	                    !!this.presenceState &&
+	                    Object.keys(this.presenceState).length > 0));
 	            }
 	        }
 	    }
@@ -19834,6 +20216,7 @@
 	     * @internal
 	     */
 	    presenceReconnect(parameters) {
+	        var _a, _b;
 	        {
 	            this.logger.trace('PubNub', () => ({
 	                messageType: 'object',
@@ -19843,7 +20226,7 @@
 	            if (this.presenceEventEngine)
 	                this.presenceEventEngine.reconnect();
 	            else {
-	                this.heartbeat(Object.assign(Object.assign({ channels: parameters.channels, channelGroups: parameters.groups }, (this._configuration.maintainPresenceState && { state: this.presenceState })), { heartbeat: this._configuration.getPresenceTimeout() }), () => { });
+	                this.presenceAnnouncements.announceHeartbeat((_a = parameters.channels) !== null && _a !== void 0 ? _a : [], (_b = parameters.groups) !== null && _b !== void 0 ? _b : [], this.oneTimeHeartbeatSender(() => !!this._configuration.maintainPresenceState));
 	            }
 	        }
 	    }
@@ -19857,7 +20240,7 @@
 	     * @param parameters - List of channels and groups where `leave` event should be sent.
 	     */
 	    leave(parameters) {
-	        var _a, _b, _c;
+	        var _a, _b, _c, _d, _e;
 	        {
 	            this.logger.trace('PubNub', () => ({
 	                messageType: 'object',
@@ -19871,7 +20254,7 @@
 	            if (this.presenceEventEngine)
 	                (_c = this.presenceEventEngine) === null || _c === void 0 ? void 0 : _c.leave(parameters);
 	            else
-	                this.makeUnsubscribe({ channels: parameters.channels, channelGroups: parameters.groups }, () => { });
+	                this.presenceAnnouncements.announceLeave((_d = parameters.channels) !== null && _d !== void 0 ? _d : [], (_e = parameters.groups) !== null && _e !== void 0 ? _e : [], this.leaveSender);
 	        }
 	    }
 	    /**
@@ -19882,6 +20265,7 @@
 	     * @param parameters - List of channels and groups where `leave` event should be sent.
 	     */
 	    leaveAll(parameters = {}) {
+	        var _a, _b;
 	        {
 	            this.logger.trace('PubNub', () => ({
 	                messageType: 'object',
@@ -19890,8 +20274,12 @@
 	            }));
 	            if (this.presenceEventEngine)
 	                this.presenceEventEngine.leaveAll(!!parameters.isOffline);
-	            else if (!parameters.isOffline)
-	                this.makeUnsubscribe({ channels: parameters.channels, channelGroups: parameters.groups }, () => { });
+	            else {
+	                // Subscription stopped: presence shouldn't be announced after it.
+	                this.presenceAnnouncements.cancelHeartbeats();
+	                if (!parameters.isOffline)
+	                    this.presenceAnnouncements.announceLeave((_a = parameters.channels) !== null && _a !== void 0 ? _a : [], (_b = parameters.groups) !== null && _b !== void 0 ? _b : [], this.leaveSender);
+	            }
 	        }
 	    }
 	    /**
@@ -19902,6 +20290,7 @@
 	     * @param parameters - List of channels and groups where `leave` event should be sent.
 	     */
 	    presenceDisconnect(parameters) {
+	        var _a, _b;
 	        {
 	            this.logger.trace('PubNub', () => ({
 	                messageType: 'object',
@@ -19910,9 +20299,28 @@
 	            }));
 	            if (this.presenceEventEngine)
 	                this.presenceEventEngine.disconnect(!!parameters.isOffline);
-	            else if (!parameters.isOffline)
-	                this.makeUnsubscribe({ channels: parameters.channels, channelGroups: parameters.groups }, () => { });
+	            else {
+	                // Subscription stopped: presence shouldn't be announced after it.
+	                this.presenceAnnouncements.cancelHeartbeats();
+	                if (!parameters.isOffline)
+	                    this.presenceAnnouncements.announceLeave((_a = parameters.channels) !== null && _a !== void 0 ? _a : [], (_b = parameters.groups) !== null && _b !== void 0 ? _b : [], this.leaveSender);
+	            }
 	        }
+	    }
+	    /**
+	     * Create sender of tracked one-time heartbeat requests (used when presence isn't managed by the presence event
+	     * engine).
+	     *
+	     * @param includeState - Whether presence state should be sent with the heartbeat.
+	     * @returns Function which sends a one-time heartbeat.
+	     *
+	     * @internal
+	     */
+	    oneTimeHeartbeatSender(includeState) {
+	        return ({ channels, groups, abortSignal }, done) => {
+	            void this.heartbeat(Object.assign(Object.assign({ abortSignal,
+	                channels, channelGroups: groups }, (includeState() && { state: this.presenceState })), { heartbeat: this._configuration.getPresenceTimeout() }), () => done());
+	        };
 	    }
 	    /**
 	     * Grant token permission.

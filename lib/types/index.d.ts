@@ -2858,7 +2858,7 @@ declare namespace PubNub {
      */
     heartbeatInterval?: number;
     /**
-     * Transactional requests timeout in milliseconds.
+     * Transactional requests timeout in seconds.
      *
      * Maximum duration for which PubNub client should wait for transactional request completion.
      *
@@ -2866,7 +2866,7 @@ declare namespace PubNub {
      */
     transactionalRequestTimeout?: number;
     /**
-     * Subscription requests timeout in milliseconds.
+     * Subscription requests timeout in seconds.
      *
      * Maximum duration for which PubNub client should wait for subscription request completion.
      *
@@ -2874,7 +2874,7 @@ declare namespace PubNub {
      */
     subscribeRequestTimeout?: number;
     /**
-     * File upload / download request timeout in milliseconds.
+     * File upload / download request timeout in seconds.
      *
      * Maximum duration for which PubNub client should wait for file upload / download request
      * completion.
@@ -3115,9 +3115,28 @@ declare namespace PubNub {
      * - `set presence state`
      * - `here now`
      * - `where now`
-     * - `heartbeat`
+     *
+     * **Note:** `heartbeat` and `leave` aren't part of this group. Use {@link Endpoint.PresenceHeartbeat} and
+     * {@link Endpoint.PresenceLeave} to control their retry.
      */
     Presence = 'PresenceEndpoint',
+    /**
+     * The endpoint to announce `user_id` presence on channels and channel groups.
+     *
+     * This is related to the following functionality:
+     * - `heartbeat`
+     */
+    PresenceHeartbeat = 'PresenceHeartbeatEndpoint',
+    /**
+     * The endpoint to announce that `user_id` left channels and channel groups.
+     *
+     * This is related to the following functionality:
+     * - `leave` (sent on `unsubscribe`)
+     *
+     * **Note:** With the event engine, a `leave` that is waiting for a retry is cancelled for channels and groups on
+     * which presence is announced again (subscribed again) before it is sent.
+     */
+    PresenceLeave = 'PresenceLeaveEndpoint',
     /**
      * The endpoint to access and manage files in channel-specific storage.
      *
@@ -3393,7 +3412,8 @@ declare namespace PubNub {
     /**
      * For how long (in seconds) request should wait response from the server.
      *
-     * @default `10` seconds.
+     * The client sets it from `transactionalRequestTimeout` (`15` seconds by default), `subscribeRequestTimeout`
+     * (`310` seconds by default) or `fileRequestTimeout` (`300` seconds by default), depending on the request.
      */
     timeout: number;
     /**

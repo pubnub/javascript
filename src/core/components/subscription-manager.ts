@@ -15,6 +15,7 @@ import StatusCategory from '../constants/categories';
 import { DedupingManager } from './deduping_manager';
 import * as Presence from '../types/api/presence';
 import { PubNubCore } from '../pubnub-common';
+import { AbortSignal } from './abort_signal';
 
 /**
  * Subscription loop manager.
@@ -106,6 +107,22 @@ export class SubscriptionManager {
   private heartbeatTimer: number | null;
 
   /**
+   * Abort signal for the latest heartbeat request.
+   *
+   * Aborting it also cancels a heartbeat retry that is still waiting, so a retry can't announce presence after the
+   * heartbeat loop stopped or channels were removed. It is cleared when the request completes, so a non-null value
+   * means a heartbeat is still in flight or waiting for a retry.
+   */
+  private heartbeatAbortSignal: AbortSignal | null = null;
+
+  /**
+   * Whether a replacement for a cancelled heartbeat is queued to be sent.
+   *
+   * Several `unsubscribe` calls in a row share one replacement heartbeat.
+   */
+  private heartbeatRestartScheduled = false;
+
+  /**
    * Whether subscription status change has been announced or not.
    */
   private subscriptionStatusAnnounced: boolean;
@@ -154,7 +171,7 @@ export class SubscriptionManager {
       callback: ResultCallback<Subscription.SubscriptionResponse>,
     ) => void,
     private readonly heartbeatCall: (
-      parameters: Presence.PresenceHeartbeatParameters,
+      parameters: Presence.CancelablePresenceHeartbeatParameters,
       callback: StatusCallback,
     ) => void,
     private readonly leaveCall: (parameters: Presence.PresenceLeaveParameters, callback: StatusCallback) => void,
@@ -280,12 +297,17 @@ export class SubscriptionManager {
     const actualChannelGroups: Set<string> = new Set();
     const actualChannels: Set<string> = new Set();
 
+    let heartbeatTargetsChanged = false;
+
     channels?.forEach((channel) => {
       if (channel in this.channels) {
         delete this.channels[channel];
         actualChannels.add(channel);
 
-        if (channel in this.heartbeatChannels) delete this.heartbeatChannels[channel];
+        if (channel in this.heartbeatChannels) {
+          delete this.heartbeatChannels[channel];
+          heartbeatTargetsChanged = true;
+        }
       }
 
       if (channel in this.presenceState) delete this.presenceState[channel];
@@ -300,7 +322,10 @@ export class SubscriptionManager {
         delete this.channelGroups[group];
         actualChannelGroups.add(group);
 
-        if (group in this.heartbeatChannelGroups) delete this.heartbeatChannelGroups[group];
+        if (group in this.heartbeatChannelGroups) {
+          delete this.heartbeatChannelGroups[group];
+          heartbeatTargetsChanged = true;
+        }
       }
 
       if (group in this.presenceState) delete this.presenceState[group];
@@ -309,6 +334,10 @@ export class SubscriptionManager {
         actualChannelGroups.add(group);
       }
     });
+
+    // A pending heartbeat (or its retry) still targets removed channels. Cancel it before `leave` is sent and replace
+    // it for the remaining channels below, so they aren't left without a presence refresh until the next interval tick.
+    const heartbeatPending = heartbeatTargetsChanged && this.abortHeartbeat();
 
     // There is no need to unsubscribe to empty list of data sources.
     if (actualChannels.size === 0 && actualChannelGroups.size === 0) return;
@@ -360,9 +389,11 @@ export class SubscriptionManager {
           affectedChannelGroups: channelGroups,
           currentTimetoken,
           lastTimetoken,
-        } as StatusEvent);
+        });
       });
     }
+
+    if (heartbeatPending) this.scheduleHeartbeatRestart();
   }
 
   public unsubscribeAll(isOffline: boolean = false) {
@@ -602,7 +633,9 @@ export class SubscriptionManager {
   }
 
   private startHeartbeatTimer() {
-    this.stopHeartbeatTimer();
+    // A heartbeat which is still pending isn't cancelled here: with smart heartbeat no new one is sent right away, and
+    // without it `sendHeartbeat` replaces the pending one.
+    this.clearHeartbeatTimer();
 
     const heartbeatInterval = this.configuration.getHeartbeatInterval();
     if (!heartbeatInterval || heartbeatInterval === 0) return;
@@ -618,10 +651,79 @@ export class SubscriptionManager {
    * Stop timer which trigger {@link HeartbeatRequest} sending with configured presence intervals.
    */
   private stopHeartbeatTimer() {
+    this.heartbeatRestartScheduled = false;
+    this.abortHeartbeat();
+    this.clearHeartbeatTimer();
+  }
+
+  /**
+   * Clear the heartbeat interval timer without cancelling a heartbeat which is still pending.
+   *
+   * @internal
+   */
+  private clearHeartbeatTimer() {
     if (!this.heartbeatTimer) return;
 
     clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = null;
+  }
+
+  /**
+   * Replace a cancelled heartbeat once all synchronous `unsubscribe` calls are done.
+   *
+   * The replacement is skipped if the heartbeat loop has been stopped, a newer heartbeat already is pending, or there
+   * are no channels and groups to announce presence on.
+   *
+   * @internal
+   */
+  private scheduleHeartbeatRestart() {
+    if (this.heartbeatRestartScheduled) return;
+    this.heartbeatRestartScheduled = true;
+
+    void Promise.resolve().then(() => {
+      if (!this.heartbeatRestartScheduled) return;
+      this.heartbeatRestartScheduled = false;
+
+      if (this.heartbeatAbortSignal) return;
+      if (Object.keys(this.heartbeatChannels).length === 0 && Object.keys(this.heartbeatChannelGroups).length === 0)
+        return;
+
+      this.restartHeartbeatTimer();
+    });
+  }
+
+  /**
+   * Send a heartbeat now and restart the heartbeat interval from this moment.
+   *
+   * Replaces a heartbeat that was cancelled before it succeeded (still in flight or waiting for a retry). The heartbeat
+   * is sent even with smart heartbeat, because the cancelled one never refreshed presence.
+   *
+   * @internal
+   */
+  private restartHeartbeatTimer() {
+    // `sendHeartbeat` replaces a heartbeat which is still pending.
+    this.clearHeartbeatTimer();
+
+    const heartbeatInterval = this.configuration.getHeartbeatInterval();
+    if (!heartbeatInterval || heartbeatInterval === 0) return;
+
+    this.sendHeartbeat();
+    this.heartbeatTimer = setInterval(() => this.sendHeartbeat(), heartbeatInterval * 1000) as unknown as number;
+  }
+
+  /**
+   * Cancel the latest heartbeat request, including a retry that is still waiting.
+   *
+   * @returns `true` if a heartbeat that hadn't completed yet (in flight or waiting for a retry) has been cancelled.
+   */
+  private abortHeartbeat(): boolean {
+    if (!this.heartbeatAbortSignal) return false;
+
+    const abortSignal = this.heartbeatAbortSignal;
+    this.heartbeatAbortSignal = null;
+    abortSignal.abort();
+
+    return true;
   }
 
   /**
@@ -634,14 +736,24 @@ export class SubscriptionManager {
     // There is no need to start heartbeat loop if there is no channels and groups to use.
     if (heartbeatChannels.length === 0 && heartbeatChannelGroups.length === 0) return;
 
+    // A newer heartbeat replaces a previous one that is still waiting for a retry.
+    this.abortHeartbeat();
+    const abortSignal = new AbortSignal();
+    this.heartbeatAbortSignal = abortSignal;
+
     this.heartbeatCall(
       {
+        abortSignal,
         channels: heartbeatChannels,
         channelGroups: heartbeatChannelGroups,
         heartbeat: this.configuration.getPresenceTimeout(),
         state: this.presenceState,
       },
       (status) => {
+        if (this.heartbeatAbortSignal === abortSignal) this.heartbeatAbortSignal = null;
+        // Cancellation is requested by the SDK itself (stop, unsubscribe or a newer heartbeat), not a failure.
+        if (status.category === StatusCategory.PNCancelledCategory) return;
+
         if (status.error && this.configuration.announceFailedHeartbeats) this.emitStatus(status);
         if (status.error && this.configuration.autoNetworkDetection && this.isOnline) {
           this.isOnline = false;

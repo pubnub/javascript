@@ -57,6 +57,7 @@ import { GetPresenceStateRequest } from './endpoints/presence/get_state';
 import { SetPresenceStateRequest } from './endpoints/presence/set_state';
 import { HeartbeatRequest } from './endpoints/presence/heartbeat';
 import { PresenceLeaveRequest } from './endpoints/presence/leave';
+import { AnnouncementSender, PresenceAnnouncements } from './components/presence-announcements';
 import { WhereNowRequest } from './endpoints/presence/where_now';
 import { HereNowRequest } from './endpoints/presence/here_now';
 import * as Presence from './types/api/presence';
@@ -310,6 +311,15 @@ export class PubNubCore<
   private readonly presenceState?: Record<string, Payload>;
 
   /**
+   * Presence announcements (`leave` and one-time heartbeat) which haven't completed yet.
+   *
+   * With retries, a newer announcement supersedes an opposite one which is still waiting for the same channels.
+   *
+   * @internal
+   */
+  private readonly presenceAnnouncements = new PresenceAnnouncements();
+
+  /**
    * Event emitter, which will notify listeners about updates received for channels / groups.
    *
    * @internal
@@ -449,7 +459,7 @@ export class PubNubCore<
 
     this.logger.debug('PubNub', () => ({
       messageType: 'object',
-      message: configuration.configuration as unknown as Record<string, unknown>,
+      message: configuration.configuration,
       details: 'Create with configuration:',
       ignoredKeys(key: string, obj: Record<string, unknown>) {
         return typeof obj[key] === 'function' || key.startsWith('_') || key === 'keySet' || isSensitiveLogKey(key);
@@ -496,14 +506,15 @@ export class PubNubCore<
 
                   return this.heartbeat(parameters, callback);
                 },
-                leave: (parameters) => {
+                leave: (parameters, callback) => {
                   this.logger.trace('PresenceEventEngine', () => ({
                     messageType: 'object',
                     message: { ...parameters },
                     details: 'Leave with parameters:',
+                    ignoredKeys: ['abortSignal'],
                   }));
 
-                  this.makeUnsubscribe(parameters, () => {});
+                  this.makeUnsubscribe(parameters, callback);
                 },
                 heartbeatDelay: () => {
                   let cancelDelay = () => {};
@@ -523,6 +534,7 @@ export class PubNubCore<
                   });
                   return { cancelDelay, promise };
                 },
+                announcements: this.presenceAnnouncements,
                 emitStatus: (status) => this.emitStatus(status),
                 config: this._configuration,
                 presenceState: this.presenceState,
@@ -669,7 +681,7 @@ export class PubNubCore<
                 messageType: 'object',
                 message: { ...parameters },
                 details: 'Heartbeat with parameters:',
-                ignoredKeys: ['crypto', 'timeout', 'keySet', 'getFileUrl'],
+                ignoredKeys: ['abortSignal', 'crypto', 'timeout', 'keySet', 'getFileUrl'],
               }));
 
               return this.heartbeat(parameters, callback);
@@ -1345,6 +1357,10 @@ export class PubNubCore<
   public destroy(isOffline: boolean = false): void {
     this.logger.info('PubNub', 'Destroying PubNub client.');
 
+    // `leave` requests are sent once only, so their retries don't keep the client (or the process) alive. While
+    // offline, they keep being retried so that `leave` is announced when the network is back.
+    if (process.env.PRESENCE_MODULE !== 'disabled' && !isOffline) this.presenceAnnouncements.finalizeLeaves();
+
     if (process.env.SUBSCRIBE_MODULE !== 'disabled') {
       if (this._globalSubscriptionSet) {
         this._globalSubscriptionSet.invalidate(true);
@@ -1909,7 +1925,7 @@ export class PubNubCore<
    * @param parameters - Request configuration parameters.
    * @param callback - Request completion handler callback.
    */
-  private makeUnsubscribe(parameters: Presence.PresenceLeaveParameters, callback: StatusCallback): void {
+  private makeUnsubscribe(parameters: Presence.CancelablePresenceLeaveParameters, callback: StatusCallback): void {
     if (process.env.PRESENCE_MODULE !== 'disabled') {
       // Filtering out presence channels and groups.
       let { channels, channelGroups } = parameters;
@@ -1930,10 +1946,30 @@ export class PubNubCore<
         });
       }
 
-      this.sendRequest(
-        new PresenceLeaveRequest({ channels, channelGroups, keySet: this._configuration.keySet }),
-        callback,
-      );
+      const { abortSignal, retry } = parameters;
+      const request = new PresenceLeaveRequest({
+        channels,
+        channelGroups,
+        keySet: this._configuration.keySet,
+        ...(retry === false && { retry }),
+      });
+
+      // Cancelling `leave` before it has been scheduled: nothing to send.
+      if (abortSignal?.aborted) {
+        return callback({
+          error: true,
+          operation: RequestOperation.PNUnsubscribeOperation,
+          category: StatusCategory.PNCancelledCategory,
+          statusCode: 0,
+        });
+      }
+
+      const abortUnsubscribe = abortSignal?.subscribe(() => request.abort('Cancel superseded leave request'));
+
+      this.sendRequest(request, (status) => {
+        if (abortUnsubscribe) abortUnsubscribe();
+        callback(status);
+      });
     } else throw new Error('Unsubscription error: presence module disabled');
   }
 
@@ -2926,11 +2962,18 @@ export class PubNubCore<
           callback(status, response);
         });
 
-      return this.sendRequest(request).then((response) => {
-        logResponse(response);
-        if (abortUnsubscribe) abortUnsubscribe();
-        return response;
-      });
+      return this.sendRequest(request).then(
+        (response) => {
+          logResponse(response);
+          if (abortUnsubscribe) abortUnsubscribe();
+          return response;
+        },
+        (error) => {
+          // Detach on failure and cancellation too, not only on success.
+          if (abortUnsubscribe) abortUnsubscribe();
+          throw error;
+        },
+      );
     } else throw new Error('Announce UUID Presence error: presence module disabled');
   }
   // endregion
@@ -2958,16 +3001,15 @@ export class PubNubCore<
 
       if (this.presenceEventEngine) this.presenceEventEngine.join(parameters);
       else {
-        this.heartbeat(
-          {
-            channels: parameters.channels,
-            channelGroups: parameters.groups,
-            ...(this._configuration.maintainPresenceState &&
-              this.presenceState &&
-              Object.keys(this.presenceState).length > 0 && { state: this.presenceState }),
-            heartbeat: this._configuration.getPresenceTimeout(),
-          },
-          () => {},
+        this.presenceAnnouncements.announceHeartbeat(
+          parameters.channels ?? [],
+          parameters.groups ?? [],
+          this.oneTimeHeartbeatSender(
+            () =>
+              !!this._configuration.maintainPresenceState &&
+              !!this.presenceState &&
+              Object.keys(this.presenceState).length > 0,
+          ),
         );
       }
     } else throw new Error('Announce UUID Presence error: presence module disabled');
@@ -2990,14 +3032,10 @@ export class PubNubCore<
 
       if (this.presenceEventEngine) this.presenceEventEngine.reconnect();
       else {
-        this.heartbeat(
-          {
-            channels: parameters.channels,
-            channelGroups: parameters.groups,
-            ...(this._configuration.maintainPresenceState && { state: this.presenceState }),
-            heartbeat: this._configuration.getPresenceTimeout(),
-          },
-          () => {},
+        this.presenceAnnouncements.announceHeartbeat(
+          parameters.channels ?? [],
+          parameters.groups ?? [],
+          this.oneTimeHeartbeatSender(() => !!this._configuration.maintainPresenceState),
         );
       }
     } else throw new Error('Announce UUID Presence error: presence module disabled');
@@ -3026,7 +3064,8 @@ export class PubNubCore<
       }
 
       if (this.presenceEventEngine) this.presenceEventEngine?.leave(parameters);
-      else this.makeUnsubscribe({ channels: parameters.channels, channelGroups: parameters.groups }, () => {});
+      else
+        this.presenceAnnouncements.announceLeave(parameters.channels ?? [], parameters.groups ?? [], this.leaveSender);
     } else throw new Error('Announce UUID Leave error: presence module disabled');
   }
 
@@ -3046,8 +3085,16 @@ export class PubNubCore<
       }));
 
       if (this.presenceEventEngine) this.presenceEventEngine.leaveAll(!!parameters.isOffline);
-      else if (!parameters.isOffline)
-        this.makeUnsubscribe({ channels: parameters.channels, channelGroups: parameters.groups }, () => {});
+      else {
+        // Subscription stopped: presence shouldn't be announced after it.
+        this.presenceAnnouncements.cancelHeartbeats();
+        if (!parameters.isOffline)
+          this.presenceAnnouncements.announceLeave(
+            parameters.channels ?? [],
+            parameters.groups ?? [],
+            this.leaveSender,
+          );
+      }
     } else throw new Error('Announce UUID Leave error: presence module disabled');
   }
 
@@ -3067,9 +3114,49 @@ export class PubNubCore<
       }));
 
       if (this.presenceEventEngine) this.presenceEventEngine.disconnect(!!parameters.isOffline);
-      else if (!parameters.isOffline)
-        this.makeUnsubscribe({ channels: parameters.channels, channelGroups: parameters.groups }, () => {});
+      else {
+        // Subscription stopped: presence shouldn't be announced after it.
+        this.presenceAnnouncements.cancelHeartbeats();
+        if (!parameters.isOffline)
+          this.presenceAnnouncements.announceLeave(
+            parameters.channels ?? [],
+            parameters.groups ?? [],
+            this.leaveSender,
+          );
+      }
     } else throw new Error('Announce UUID Leave error: presence module disabled');
+  }
+
+  /**
+   * Sender of tracked `leave` requests (used when presence isn't managed by the presence event engine).
+   *
+   * @internal
+   */
+  private readonly leaveSender: AnnouncementSender = ({ channels, groups, abortSignal, retry }, done) =>
+    this.makeUnsubscribe({ channels, channelGroups: groups, abortSignal, retry }, () => done());
+
+  /**
+   * Create sender of tracked one-time heartbeat requests (used when presence isn't managed by the presence event
+   * engine).
+   *
+   * @param includeState - Whether presence state should be sent with the heartbeat.
+   * @returns Function which sends a one-time heartbeat.
+   *
+   * @internal
+   */
+  private oneTimeHeartbeatSender(includeState: () => boolean): AnnouncementSender {
+    return ({ channels, groups, abortSignal }, done) => {
+      void this.heartbeat(
+        {
+          abortSignal,
+          channels,
+          channelGroups: groups,
+          ...(includeState() && { state: this.presenceState }),
+          heartbeat: this._configuration.getPresenceTimeout(),
+        },
+        () => done(),
+      );
+    };
   }
   // endregion
   // endregion
@@ -4289,7 +4376,7 @@ export class PubNubCore<
       }));
 
       if ('spaceId' in parameters) {
-        const spaceParameters = parameters as AppContext.RemoveMembersParameters;
+        const spaceParameters = parameters;
         const requestParameters = {
           channel: spaceParameters.spaceId ?? spaceParameters.channel,
           uuids: spaceParameters.userIds ?? spaceParameters.uuids,
