@@ -10822,10 +10822,9 @@
 	    invalidate(forDestroy = false) {
 	        const subscriptions = forDestroy ? this.state.subscriptions.slice(0) : this.state.subscriptions;
 	        subscriptions.forEach((subscription) => {
-	            if (forDestroy) {
-	                subscription.state.entity.decreaseSubscriptionCount(this.state.id);
+	            subscription.state.entity.decreaseSubscriptionCount(this.state.id);
+	            if (forDestroy)
 	                subscription.removeParentSet(this);
-	            }
 	            subscription.invalidate(forDestroy);
 	        });
 	        if (forDestroy)
@@ -11208,8 +11207,7 @@
 	     * @internal
 	     */
 	    invalidate(forDestroy = false) {
-	        if (forDestroy)
-	            this.state.entity.decreaseSubscriptionCount(this.state.id);
+	        this.state.entity.decreaseSubscriptionCount(this.state.id);
 	        this.handledUpdates.splice(0, this.handledUpdates.length);
 	        super.invalidate(forDestroy);
 	    }
@@ -19568,9 +19566,11 @@
 	        {
 	            this.logger.debug('PubNub', 'Unsubscribe all channels and groups');
 	            // Keeping a subscription set instance after invalidation so to make it possible to deliver the expected
-	            // disconnection status.
-	            if (this._globalSubscriptionSet)
+	            // disconnection status. Its members are released so the next `subscribe()` doesn't restore them.
+	            if (this._globalSubscriptionSet) {
 	                this._globalSubscriptionSet.invalidate(false);
+	                this._globalSubscriptionSet.removeSubscriptions(this._globalSubscriptionSet.subscriptions);
+	            }
 	            Object.values(this.eventHandleCapable).forEach((subscription) => subscription.invalidate(false));
 	            this.eventHandleCapable = {};
 	            if (this.subscriptionManager)
