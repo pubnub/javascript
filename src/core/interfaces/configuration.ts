@@ -217,8 +217,9 @@ export type UserConfiguration = {
   /**
    * How often the client will announce itself to server. The value is in seconds.
    *
-   * An explicitly set value is used as-is, even when {@link presenceTimeout} is set. Keep it below two thirds of
-   * {@link presenceTimeout} (the SDK warns otherwise). `0` disables heartbeats.
+   * An explicitly set value is used as-is, even when {@link presenceTimeout} is set. The recommended value is two
+   * thirds of {@link presenceTimeout}, which minimizes your transactions and saves load on our servers. The SDK warns
+   * when it is larger. `0` disables heartbeats.
    *
    * @default `not set` (`presenceTimeout / 2 - 1` when {@link presenceTimeout} is set)
    */
@@ -347,7 +348,10 @@ export type UserConfiguration = {
    * **Note:** With disabled implicit heartbeat this feature may cause `timeout` if there is
    * constant activity on subscribed channels / groups.
    *
-   * @default `true`
+   * **Note:** Used only with the legacy subscription manager (`enableEventEngine: false`). The
+   * event engine ignores this option and sends heartbeats every `heartbeatInterval`.
+   *
+   * @default `false`
    */
   useSmartHeartbeat?: boolean;
 
@@ -848,14 +852,14 @@ export const setDefaults = (configuration: UserConfiguration): ExtendedConfigura
   if (
     configurationCopy.heartbeatInterval !== undefined &&
     configurationCopy.heartbeatInterval > 0 &&
-    configurationCopy.heartbeatInterval >= (configurationCopy.presenceTimeout * 2) / 3
+    configurationCopy.heartbeatInterval > (configurationCopy.presenceTimeout * 2) / 3
   ) {
     // eslint-disable-next-line no-console
     console.warn(
-      `WARNING: Recommended heartbeat interval is less than two thirds of presence timeout (less than ` +
-        `${Math.round(((configurationCopy.presenceTimeout * 2) / 3) * 100) / 100} seconds for presence timeout of ` +
-        `${configurationCopy.presenceTimeout} seconds). Current heartbeat interval: ` +
-        `${configurationCopy.heartbeatInterval} seconds.`,
+      `WARNING: Heartbeat interval (${configurationCopy.heartbeatInterval} seconds) is above the recommended value ` +
+        `of two thirds of presence timeout (${Math.round(((configurationCopy.presenceTimeout * 2) / 3) * 100) / 100} ` +
+        `seconds for presence timeout of ${configurationCopy.presenceTimeout} seconds). A delayed or failed ` +
+        `heartbeat may cause a presence timeout.`,
     );
   }
 
