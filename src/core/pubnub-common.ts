@@ -1792,7 +1792,7 @@ export class PubNubCore<
             return { messageType: 'object', message: { entities: _entitiesInUse }, details };
           });
 
-          subscriptionInput.remove(
+          subscriptionInput = subscriptionInput.without(
             new SubscriptionInput({ channels: _channelsInUse, channelGroups: _channelGroupsInUse }),
           );
 
@@ -1981,8 +1981,11 @@ export class PubNubCore<
       this.logger.debug('PubNub', 'Unsubscribe all channels and groups');
 
       // Keeping a subscription set instance after invalidation so to make it possible to deliver the expected
-      // disconnection status.
-      if (this._globalSubscriptionSet) this._globalSubscriptionSet.invalidate(false);
+      // disconnection status. Its members are released so the next `subscribe()` doesn't restore them.
+      if (this._globalSubscriptionSet) {
+        this._globalSubscriptionSet.invalidate(false);
+        this._globalSubscriptionSet.removeSubscriptions(this._globalSubscriptionSet.subscriptions);
+      }
 
       Object.values(this.eventHandleCapable).forEach((subscription) => subscription.invalidate(false));
       this.eventHandleCapable = {};
@@ -3170,7 +3173,8 @@ export class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    * @param callback - Request completion handler callback.
@@ -3180,7 +3184,8 @@ export class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate an access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    *
@@ -3191,7 +3196,8 @@ export class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate an access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    * @param [callback] - Request completion handler callback.
@@ -3479,7 +3485,11 @@ export class PubNubCore<
   // region App Context API
 
   /**
-   * PubNub App Context API group.
+   * Legacy App Context API for user and channel metadata and memberships.
+   * For new apps, use `pubnub.dataSync` where available.
+   *
+   * App Context remains supported for keysets that already use it. DataSync uses a different
+   * data model and is not a drop-in replacement.
    */
   get objects(): PubNubObjects {
     return this._objects;
@@ -3491,7 +3501,11 @@ export class PubNubCore<
   // region DataSync API
 
   /**
-   * PubNub DataSync API group.
+   * DataSync is the recommended API for new apps. It models users, channels, and memberships
+   * as typed entities and relationships.
+   *
+   * Enable DataSync and Access Manager on your keyset before making requests.
+   * If your keyset already uses App Context, keep using `pubnub.objects`.
    */
   get dataSync(): PubNubDataSync {
     return this._dataSync;

@@ -308,30 +308,32 @@ describe('DataSync entities subscription ref-counting', () => {
     });
   });
 
-  describe('known limitations', () => {
-    it('keeps a stale ref count after unsubscribeAll, exactly like a plain channel entity', () => {
-      // `unsubscribeAll` invalidates with `forDestroy: false`, and only `invalidate(true)` decreases
-      // the entity ref count. This is shared with every other entity type and is not specific to
-      // DataSync entities.
+  describe('after unsubscribeAll', () => {
+    it('releases the ref count, exactly like a plain channel entity', () => {
       const cycle = (entity: any) => {
         const first = entity.subscription();
         first.subscribe();
         assert.strictEqual(entity.subscriptionsCount, 1);
 
         entity.client.unsubscribeAll();
-        const staleCount = entity.subscriptionsCount;
+        const countAfterUnsubscribeAll = entity.subscriptionsCount;
 
         const second = entity.subscription();
         second.subscribe();
         second.unsubscribe();
 
-        return staleCount;
+        return countAfterUnsubscribeAll;
       };
 
       const { pubnub, trace } = makeClient();
-      assert.strictEqual(cycle(pubnub.dataSyncUser('u1')), 1, 'the DataSync entity keeps a stale state identifier');
-      assert.strictEqual(cycle(pubnub.channel('c1')), 1, 'the plain channel entity behaves identically');
-      assert.deepStrictEqual(leaves(trace), [], 'neither channel can leave the loop after the cycle');
+      const user: any = pubnub.dataSyncUser('u1');
+      assert.strictEqual(cycle(user), 0, 'the DataSync entity drops the invalidated state identifier');
+      assert.strictEqual(cycle(pubnub.channel('c1')), 0, 'the plain channel entity behaves identically');
+      assert.deepStrictEqual(
+        leaves(trace),
+        [...user.subscriptionNames(), 'c1'].sort(),
+        'both channels leave the loop after the cycle',
+      );
     });
   });
 });

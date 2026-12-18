@@ -112,6 +112,7 @@ For a complete application, see the [getting started guide](https://www.pubnub.c
 | Work with subscriptions and messages | [Publish & Subscribe](https://www.pubnub.com/docs/sdks/javascript/api-reference/publish-and-subscribe) |
 | Check channel occupancy | [Presence](https://www.pubnub.com/docs/sdks/javascript/api-reference/presence) |
 | Read message history | [Message Persistence](https://www.pubnub.com/docs/sdks/javascript/api-reference/storage-and-playback) |
+| Store users, channels, and memberships | For new apps, use [DataSync](https://www.pubnub.com/docs/sdks/javascript/api-reference/datasync) (`pubnub.dataSync`) where available. If your keyset already uses [App Context](https://www.pubnub.com/docs/sdks/javascript/api-reference/objects) (`pubnub.objects`), keep using it. |
 
 ## Build with an AI coding assistant
 
@@ -131,8 +132,12 @@ Live delivery through PubNub SDKs is at-most-once. A subscriber can miss message
 
 | Symptom | Check |
 | --- | --- |
+| App Context rejects a `type` or `status` value | Check the [App Context field limits](https://www.pubnub.com/docs/data-storage/metadata/api-limits#the-type-and-status-fields). Use letters, digits, and periods only, not hyphens or underscores. |
 | React Native reports URL-related errors | Install `react-native-url-polyfill` alongside `pubnub`. The SDK no longer bundles this dependency. See [JavaScript Environment Setup](https://www.pubnub.com/docs/sdks/javascript/environment-setup). |
 | A publish succeeds but no message appears | Check the message handler, subscription readiness, keyset, and channel name. |
+| `grantToken()` returns a token. Does that confirm permissions are enforced? | No. Check [Access Manager on the keyset](https://www.pubnub.com/docs/security/access-control/configure-access-control). When migrating a live app, update clients to use tokens before enabling enforcement. |
+| An error mentions `objects` or says App Context is not enabled | `objects` refers to [App Context](https://www.pubnub.com/docs/sdks/javascript/api-reference/objects). For a feature-disabled error, check the selected keyset. If the setting is missing, contact support. For new apps, use DataSync. |
+| `deleteMessages()` reports “Storage & Playback” or “Storage Delete” | In the Admin Portal, check both Message Persistence and Delete-From-History on the keyset. See [Message Persistence](https://www.pubnub.com/docs/sdks/javascript/api-reference/storage-and-playback). |
 | Access Manager grant APIs are unavailable in a browser build | Issue tokens from a trusted backend and call `pubnub.setToken(token)` in the client. The prebuilt browser SDK deliberately disables the Access Manager server module and secret-key functionality. See [Configuration](https://www.pubnub.com/docs/sdks/javascript/api-reference/configuration). |
 | Extra clients or duplicate messages during development | Reuse the PubNub client and subscription across renders. In React, create them in lifecycle/application code and unsubscribe, remove listeners, and destroy an owned client from the corresponding cleanup instead of creating another client on every render. |
 
