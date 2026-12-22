@@ -13,6 +13,11 @@ describe('retry configuration', () => {
     publishKey: 'demo',
     uuid: 'retry-configuration-test-uuid',
   };
+  const serverError: TransportResponse = { url: '', status: 500, headers: {}, body: undefined };
+
+  const request = (path: string) => ({ path }) as TransportRequest;
+  const retries = (policy: RequestRetryPolicy, path: string) =>
+    policy.shouldRetry(request(path), serverError, undefined, 1);
 
   it('accepts LinearRetryPolicy with maximumRetry = 1300 (validate + PubNub init)', () => {
     const policy = RetryPolicy.LinearRetryPolicy({ delay: 2, maximumRetry: 1300 });
@@ -92,11 +97,6 @@ describe('retry configuration', () => {
     const heartbeatPaths = ['heartbeat', 'groupsOnlyHeartbeat'];
     const leavePaths = ['leave', 'groupsOnlyLeave'];
     const subscribePath = '/v2/subscribe/demo/ch1/0';
-    const serverError: TransportResponse = { url: '', status: 500, headers: {}, body: undefined };
-
-    const request = (path: string) => ({ path }) as TransportRequest;
-    const retries = (policy: RequestRetryPolicy, path: string) =>
-      policy.shouldRetry(request(path), serverError, undefined, 1);
 
     it('retries only heartbeat and leave when Endpoint.Presence is excluded', () => {
       const policy = RetryPolicy.LinearRetryPolicy({ delay: 2, maximumRetry: 3, excluded: [Endpoint.Presence] });
@@ -149,6 +149,103 @@ describe('retry configuration', () => {
           `unexpected retry decision for ${name}`,
         );
       });
+    });
+  });
+
+  describe('endpoint groups', () => {
+    // Paths as built by the request classes in `src/core/endpoints`. `publish file` is left out on purpose: it is
+    // documented as `Endpoint.MessageSend`, but its `/v1/files/publish-file/` path is matched as `Endpoint.Files`.
+    const endpointPaths: Record<Endpoint, string[]> = {
+      [Endpoint.Unknown]: [
+        '/time/0',
+        '/v3/pam/demo/grant',
+        '/v2/auth/grant/sub-key/demo',
+        '/v1/datasync/subkeys/demo/entities/customer-1',
+      ],
+      [Endpoint.MessageSend]: ['/publish/demo/demo/0/ch1/0/%22hi%22', '/signal/demo/demo/0/ch1/0/%22hi%22'],
+      [Endpoint.Subscribe]: ['/v2/subscribe/demo/ch1/0'],
+      [Endpoint.Presence]: [
+        '/v2/presence/sub-key/demo/channel/ch1',
+        '/v2/presence/sub-key/demo/channel/ch1/uuid/user',
+        '/v2/presence/sub-key/demo/channel/ch1/uuid/user/data',
+        '/v2/presence/sub-key/demo/uuid/user',
+      ],
+      [Endpoint.PresenceHeartbeat]: ['/v2/presence/sub-key/demo/channel/ch1/heartbeat'],
+      [Endpoint.PresenceLeave]: ['/v2/presence/sub-key/demo/channel/ch1/leave'],
+      [Endpoint.Files]: [
+        '/v1/files/demo/channels/ch1/files',
+        '/v1/files/demo/channels/ch1/files/id/name.txt',
+        '/v1/files/demo/channels/ch1/generate-upload-url',
+      ],
+      [Endpoint.MessageStorage]: [
+        '/v2/history/sub-key/demo/channel/ch1',
+        '/v3/history/sub-key/demo/channel/ch1',
+        '/v3/history-with-actions/sub-key/demo/channel/ch1',
+        '/v3/history/sub-key/demo/message-counts/ch1',
+      ],
+      [Endpoint.ChannelGroups]: [
+        '/v1/channel-registration/sub-key/demo/channel-group',
+        '/v1/channel-registration/sub-key/demo/channel-group/group1',
+        '/v1/channel-registration/sub-key/demo/channel-group/group1/remove',
+      ],
+      [Endpoint.DevicePushNotifications]: [
+        '/v1/push/sub-key/demo/devices/device1',
+        '/v2/push/sub-key/demo/devices-apns2/device1',
+      ],
+      [Endpoint.AppContext]: [
+        '/v2/objects/demo/uuids',
+        '/v2/objects/demo/uuids/user',
+        '/v2/objects/demo/channels',
+        '/v2/objects/demo/channels/ch1',
+        '/v2/objects/demo/channels/ch1/uuids',
+        '/v2/objects/demo/uuids/user/channels',
+      ],
+      [Endpoint.MessageReactions]: [
+        '/v1/message-actions/demo/channel/ch1',
+        '/v1/message-actions/demo/channel/ch1/message/17000000000000000',
+        '/v1/message-actions/demo/channel/ch1/message/17000000000000000/action/17000000000000001',
+      ],
+    };
+    const endpoints = Object.values(Endpoint);
+
+    const assertRetriedExcept = (policy: RequestRetryPolicy, excluded: Endpoint[]) =>
+      endpoints.forEach((endpoint) =>
+        endpointPaths[endpoint].forEach((path) =>
+          assert.strictEqual(
+            retries(policy, path),
+            !excluded.includes(endpoint),
+            `unexpected retry decision for ${endpoint}: ${path}`,
+          ),
+        ),
+      );
+
+    it('has a request path for every Endpoint value', () => {
+      endpoints.forEach((endpoint) => assert.ok(endpointPaths[endpoint]?.length, `no request path for ${endpoint}`));
+    });
+
+    endpoints.forEach((endpoint) => {
+      it(`stops retries only for ${endpoint} when only it is excluded`, () => {
+        const excluded = [endpoint];
+
+        assertRetriedExcept(RetryPolicy.LinearRetryPolicy({ delay: 2, maximumRetry: 3, excluded }), excluded);
+        assertRetriedExcept(
+          RetryPolicy.ExponentialRetryPolicy({ minimumDelay: 2, maximumDelay: 10, maximumRetry: 3, excluded }),
+          excluded,
+        );
+      });
+    });
+
+    it('default event engine policy retries only subscribe, heartbeat, leave and ungrouped requests', () => {
+      const pubnub = new PubNub({ ...basePubNubConfig, enableEventEngine: true });
+      // @ts-expect-error Access the policy installed by `makeConfiguration`.
+      const policy: RequestRetryPolicy = pubnub._configuration.retryConfiguration;
+      pubnub.destroy(true);
+
+      const retried = [Endpoint.Unknown, Endpoint.Subscribe, Endpoint.PresenceHeartbeat, Endpoint.PresenceLeave];
+      assertRetriedExcept(
+        policy,
+        endpoints.filter((endpoint) => !retried.includes(endpoint)),
+      );
     });
   });
 

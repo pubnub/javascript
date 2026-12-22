@@ -416,7 +416,7 @@ const endpointFromRequest = (req: TransportRequest) => {
   else if (req.path.startsWith('/v2/history') || req.path.startsWith('/v3/history')) endpoint = Endpoint.MessageStorage;
   else if (req.path.startsWith('/v1/message-actions/')) endpoint = Endpoint.MessageReactions;
   else if (req.path.startsWith('/v1/channel-registration/')) endpoint = Endpoint.ChannelGroups;
-  else if (req.path.startsWith('/v2/objects/')) endpoint = Endpoint.ChannelGroups;
+  else if (req.path.startsWith('/v2/objects/')) endpoint = Endpoint.AppContext;
   else if (req.path.startsWith('/v1/push/') || req.path.startsWith('/v2/push/'))
     endpoint = Endpoint.DevicePushNotifications;
   else if (req.path.startsWith('/v1/files/')) endpoint = Endpoint.Files;
