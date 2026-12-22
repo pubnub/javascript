@@ -4,9 +4,27 @@ changelog:
     version: v15.0.0
     changes:
       - type: feature
-        text: "BREAKING CHANGES: Added Endpoint.PresenceHeartbeat, Endpoint.PresenceLeave to specify presence heartbeat and leave endpoint for retry configuration, default retry will attempt presence heartbeat and leave retries."
+        text: "BREAKING CHANGES: Heartbeat and leave requests now have dedicated retry endpoint categories: `Endpoint.PresenceHeartbeat` and `Endpoint.PresenceLeave`. Both are eligible for retries under the default Event Engine retry policy."
+      - type: feature
+        text: "Migration: a retry policy that excludes `Endpoint.Presence` must also exclude `Endpoint.PresenceHeartbeat` and `Endpoint.PresenceLeave` to keep heartbeat and leave from being retried, as before 15.0.0."
+      - type: improvement
+        text: "A failed `leave` sent on `unsubscribe()` or `unsubscribeAll()` is retried. In Node.js, a retry that is waiting keeps the process alive: with the default policy the 6 retry delays add up to about two minutes when PubNub can't be reached, not counting request time. Call `destroy()` when the client is no longer needed."
+      - type: improvement
+        text: "Failed Presence heartbeat and leave requests are now retried according to the configured retry policy, before a failed heartbeat status is reported. No scheduled heartbeat is sent while a retry is waiting."
+      - type: improvement
+        text: "Calling `destroy()` no longer waits for scheduled leave retries. Outstanding leave announcements are finalized without further retries"
+      - type: improvement
+        text: "A heartbeat cancels a pending `leave` for the same channels and groups. Without the presence event engine, a `leave` cancels a pending one-time heartbeat for the same channels and groups. A cancelled request that also covers other channels or groups is sent again for those only."
+      - type: improvement
+        text: "Without the event engine: a new heartbeat replaces one that is still pending, unsubscribe cancels a pending heartbeat and sends a replacement for the remaining channels, and a cancelled heartbeat is not reported as a failed heartbeat."
+      - type: improvement
+        text: "Updated `undici` dependency range from `^7.30.2` to `^7.30.4`."
       - type: bug
         text: "Fixes issue of mixing channels and groups in reconnect(), disconnect() call."
+      - type: bug
+        text: "A request cancelled while it waits for a retry now fails at once with a cancelled error. Before, its promise was never settled."
+      - type: bug
+        text: "Type documentation for `transactionalRequestTimeout`, `subscribeRequestTimeout` and `fileRequestTimeout` now says seconds, not milliseconds. The values were always read as seconds; behaviour is unchanged."
   - date: 2026-12-03
     version: v14.1.0
     changes:
