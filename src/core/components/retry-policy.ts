@@ -79,7 +79,8 @@ export enum Endpoint {
    * - `where now`
    *
    * **Note:** `heartbeat` and `leave` aren't part of this group. Use {@link Endpoint.PresenceHeartbeat} and
-   * {@link Endpoint.PresenceLeave} to control their retry.
+   * {@link Endpoint.PresenceLeave} to control their retry. Since `15.0.0`, an `excluded` list with only this value
+   * no longer keeps `heartbeat` and `leave` from being retried: add those two values to it as well.
    */
   Presence = 'PresenceEndpoint',
 
@@ -88,6 +89,9 @@ export enum Endpoint {
    *
    * This is related to the following functionality:
    * - `heartbeat`
+   *
+   * **Note:** The default retry policy (used with the event engine) retries a failed `heartbeat`. No scheduled
+   * heartbeat is sent while a retry is waiting.
    */
   PresenceHeartbeat = 'PresenceHeartbeatEndpoint',
 
@@ -99,6 +103,10 @@ export enum Endpoint {
    *
    * **Note:** With the event engine, a `leave` that is waiting for a retry is cancelled for channels and groups on
    * which presence is announced again (subscribed again) before it is sent.
+   *
+   * **Note:** The default retry policy (used with the event engine) retries a failed `leave`. A retry that is waiting
+   * keeps a Node.js process alive (about two minutes with the default policy when PubNub can't be reached). Call
+   * `destroy()` when the client is no longer needed: it sends `leave` once, without retries.
    */
   PresenceLeave = 'PresenceLeaveEndpoint',
 

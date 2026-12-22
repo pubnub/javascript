@@ -1350,7 +1350,11 @@ export class PubNubCore<
   }
 
   /**
-   * Unsubscribe from all channels and groups.
+   * Unsubscribe from all channels and groups and stop the client.
+   *
+   * Call it when the client is no longer needed. Unless `isOffline` is set, `leave` is sent once, without retries:
+   * a `leave` that is still waiting for a retry is cancelled and sent once more, so retries don't keep the client (or
+   * a Node.js process) alive.
    *
    * @param [isOffline] - Whether `offline` presence should be notified or not.
    */
@@ -1887,6 +1891,10 @@ export class PubNubCore<
   /**
    * Unsubscribe from specified channels and groups real-time events.
    *
+   * **Note:** With a retry policy that retries `leave` (the default one with the event engine), a failed `leave` is
+   * retried, and a retry that is waiting keeps a Node.js process alive. Call {@link destroy} when the client is no
+   * longer needed.
+   *
    * @param parameters - Request configuration parameters.
    */
   public unsubscribe(parameters: Presence.PresenceLeaveParameters): void {
@@ -1975,6 +1983,10 @@ export class PubNubCore<
 
   /**
    * Unsubscribe from all channels and groups.
+   *
+   * **Note:** With a retry policy that retries `leave` (the default one with the event engine), a failed `leave` is
+   * retried, and a retry that is waiting keeps a Node.js process alive. Call {@link destroy} when the client is no
+   * longer needed.
    */
   public unsubscribeAll() {
     if (process.env.SUBSCRIBE_MODULE !== 'disabled') {
