@@ -389,7 +389,11 @@ declare class PubNubCore<
     subscriptionOptions?: PubNub.SubscriptionOptions;
   }): PubNub.SubscriptionSet;
   /**
-   * Unsubscribe from all channels and groups.
+   * Unsubscribe from all channels and groups and stop the client.
+   *
+   * Call it when the client is no longer needed. Unless `isOffline` is set, `leave` is sent once, without retries:
+   * a `leave` that is still waiting for a retry is cancelled and sent once more, so retries don't keep the client (or
+   * a Node.js process) alive.
    *
    * @param [isOffline] - Whether `offline` presence should be notified or not.
    */
@@ -479,11 +483,19 @@ declare class PubNubCore<
   /**
    * Unsubscribe from specified channels and groups real-time events.
    *
+   * **Note:** With a retry policy that retries `leave` (the default one with the event engine), a failed `leave` is
+   * retried, and a retry that is waiting keeps a Node.js process alive. Call {@link destroy} when the client is no
+   * longer needed.
+   *
    * @param parameters - Request configuration parameters.
    */
   unsubscribe(parameters: PubNub.Presence.PresenceLeaveParameters): void;
   /**
    * Unsubscribe from all channels and groups.
+   *
+   * **Note:** With a retry policy that retries `leave` (the default one with the event engine), a failed `leave` is
+   * retried, and a retry that is waiting keeps a Node.js process alive. Call {@link destroy} when the client is no
+   * longer needed.
    */
   unsubscribeAll(): void;
   /**
@@ -3131,7 +3143,8 @@ declare namespace PubNub {
      * - `where now`
      *
      * **Note:** `heartbeat` and `leave` aren't part of this group. Use {@link Endpoint.PresenceHeartbeat} and
-     * {@link Endpoint.PresenceLeave} to control their retry.
+     * {@link Endpoint.PresenceLeave} to control their retry. Since `15.0.0`, an `excluded` list with only this value
+     * no longer keeps `heartbeat` and `leave` from being retried: add those two values to it as well.
      */
     Presence = 'PresenceEndpoint',
     /**
@@ -3139,6 +3152,9 @@ declare namespace PubNub {
      *
      * This is related to the following functionality:
      * - `heartbeat`
+     *
+     * **Note:** The default retry policy (used with the event engine) retries a failed `heartbeat`. No scheduled
+     * heartbeat is sent while a retry is waiting.
      */
     PresenceHeartbeat = 'PresenceHeartbeatEndpoint',
     /**
@@ -3149,6 +3165,10 @@ declare namespace PubNub {
      *
      * **Note:** With the event engine, a `leave` that is waiting for a retry is cancelled for channels and groups on
      * which presence is announced again (subscribed again) before it is sent.
+     *
+     * **Note:** The default retry policy (used with the event engine) retries a failed `leave`. A retry that is waiting
+     * keeps a Node.js process alive (about two minutes with the default policy when PubNub can't be reached). Call
+     * `destroy()` when the client is no longer needed: it sends `leave` once, without retries.
      */
     PresenceLeave = 'PresenceLeaveEndpoint',
     /**
