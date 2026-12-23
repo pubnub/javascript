@@ -365,10 +365,10 @@ export type UserConfiguration = {
   uuid?: string;
 
   /**
-   * If set to `true`, SDK will use the same TCP connection for each HTTP request, instead of
-   * opening a new one for each new request.
+   * Allow the transport to reuse connections between requests. In Node.js, set this to `false`
+   * to opt out of HTTP/1.1 connection reuse. Browsers manage connection pooling themselves.
    *
-   * @default `false`
+   * @default `true` in Node.js and web clients, `false` in React Native.
    */
   keepAlive?: boolean;
 

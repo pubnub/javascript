@@ -52,6 +52,9 @@ class PubNub extends PubNubCore<string | ArrayBuffer | Buffer | Readable, PubNub
    */
   private nodeTransport: NodeTransport;
 
+  /** @internal */
+  private readonly explicitKeepAlive: boolean;
+
   /**
    * Create and configure PubNub client core.
    *
@@ -125,8 +128,8 @@ class PubNub extends PubNubCore<string | ArrayBuffer | Buffer | Readable, PubNub
     // Setup transport provider.
     const transport = new NodeTransport(
       clientConfiguration.logger(),
-      configuration.keepAlive,
-      configuration.keepAliveSettings,
+      configurationCopy.keepAlive,
+      configurationCopy.keepAliveSettings,
     );
     const transportMiddleware = new PubNubMiddleware({
       clientConfiguration,
@@ -144,18 +147,20 @@ class PubNub extends PubNubCore<string | ArrayBuffer | Buffer | Readable, PubNub
     });
 
     this.nodeTransport = transport;
+    this.explicitKeepAlive = configuration.keepAlive === true;
   }
 
   /**
    * Update request proxy configuration.
    *
+   * A proxy uses its own connection pool instead of the default direct connections.
+   *
    * @param configuration - Updated request proxy configuration.
    *
-   * @throws An error if {@link PubNub} client already configured to use `keepAlive`.
-   * `keepAlive` and `proxy` can't be used simultaneously.
+   * @throws An error if the client was explicitly configured with `keepAlive: true`.
    */
   public setProxy(configuration?: NodeTransportProxyConfiguration) {
-    if (configuration && (this._configuration.keepAlive ?? false))
+    if (configuration && this.explicitKeepAlive)
       throw new PubNubError("Can't set 'proxy' because already configured for 'keepAlive'");
 
     this.nodeTransport.setProxy(configuration);
