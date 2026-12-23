@@ -1,3 +1,15 @@
+## v15.0.1
+December 23 2026
+
+#### Fixed
+- An explicitly set `heartbeatInterval` is no longer overridden by the value derived from `presenceTimeout`. Clients that set both options may send heartbeats at a different rate than before.
+- Unsubscribing one of two listeners on the same channel no longer leaks presence or drops the other. After unsubscribeAll(), new subscriptions unsubscribe cleanly and old channels don't come back. Fixed the following issues reported by [@pubnub-mrruby](https://github.com/pubnub-mrruby): [#576](https://github.com/pubnub/javascript/issues/576).
+- Fixed App Context requests being incorrectly classified as Channel Groups requests for retry configuration. `Endpoint.AppContext` and `Endpoint.ChannelGroups` exclusions now operate independently. Customers excluding only `Endpoint.ChannelGroups` may see App Context retries resume according to their configured retry policy. Default retry behavior is unchanged.
+
+#### Modified
+- Explain when to use DataSync or App Context, and the App Context `type` and `status` limits. Clarify that a successful `grantToken()` doesn't confirm that the keyset enforces permissions. Describe how `heartbeat` and `leave` are retried and when to call `destroy()`. Amend the 15.0.0 changelog with migration and retry details. Fixed the following issues reported by [@pubnub-mrruby](https://github.com/pubnub-mrruby) and [@pubnub-mrruby](https://github.com/pubnub-mrruby): [#575](https://github.com/pubnub/javascript/issues/575) and [#574](https://github.com/pubnub/javascript/issues/574).
+- Update the `fflate` dependency range from `^0.8.3` to `^0.8.4`.
+
 ## v15.0.0
 December 17 2026
 

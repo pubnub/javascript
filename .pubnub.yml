@@ -1,5 +1,18 @@
 ---
 changelog:
+  - date: 2026-12-23
+    version: v15.0.1
+    changes:
+      - type: bug
+        text: "An explicitly set `heartbeatInterval` is no longer overridden by the value derived from `presenceTimeout`. Clients that set both options may send heartbeats at a different rate than before."
+      - type: bug
+        text: "Unsubscribing one of two listeners on the same channel no longer leaks presence or drops the other. After unsubscribeAll(), new subscriptions unsubscribe cleanly and old channels don't come back."
+      - type: bug
+        text: "Fixed App Context requests being incorrectly classified as Channel Groups requests for retry configuration. `Endpoint.AppContext` and `Endpoint.ChannelGroups` exclusions now operate independently. Customers excluding only `Endpoint.ChannelGroups` may see App Context retries resume according to their configured retry policy. Default retry behavior is unchanged."
+      - type: improvement
+        text: "Explain when to use DataSync or App Context, and the App Context `type` and `status` limits. Clarify that a successful `grantToken()` doesn't confirm that the keyset enforces permissions. Describe how `heartbeat` and `leave` are retried and when to call `destroy()`. Amend the 15.0.0 changelog with migration and retry details."
+      - type: improvement
+        text: "Update the `fflate` dependency range from `^0.8.3` to `^0.8.4`."
   - date: 2026-12-17
     version: v15.0.0
     changes:
@@ -1581,7 +1594,7 @@ supported-platforms:
       - 'Ubuntu 14.04 and up'
       - 'Windows 7 and up'
     version: 'Pubnub Javascript for Node'
-version: '15.0.0'
+version: '15.0.1'
 sdks:
   - full-name: PubNub Javascript SDK
     short-name: Javascript
@@ -1597,7 +1610,7 @@ sdks:
           - distribution-type: source
             distribution-repository: GitHub release
             package-name: pubnub.js
-            location: https://github.com/pubnub/javascript/archive/refs/tags/v15.0.0.zip
+            location: https://github.com/pubnub/javascript/archive/refs/tags/v15.0.1.zip
             requires:
               - name: 'agentkeepalive'
                 min-version: '3.5.2'
@@ -2268,7 +2281,7 @@ sdks:
           - distribution-type: library
             distribution-repository: GitHub release
             package-name: pubnub.js
-            location: https://github.com/pubnub/javascript/releases/download/v15.0.0/pubnub.15.0.0.js
+            location: https://github.com/pubnub/javascript/releases/download/v15.0.1/pubnub.15.0.1.js
             requires:
               - name: 'agentkeepalive'
                 min-version: '3.5.2'
