@@ -1,12 +1,43 @@
 ---
 changelog:
+  - date: 2026-12-23
+    version: v15.0.1
+    changes:
+      - type: bug
+        text: "An explicitly set `heartbeatInterval` is no longer overridden by the value derived from `presenceTimeout`. Clients that set both options may send heartbeats at a different rate than before."
+      - type: bug
+        text: "Unsubscribing one of two listeners on the same channel no longer leaks presence or drops the other. After unsubscribeAll(), new subscriptions unsubscribe cleanly and old channels don't come back."
+      - type: bug
+        text: "Fixed App Context requests being incorrectly classified as Channel Groups requests for retry configuration. `Endpoint.AppContext` and `Endpoint.ChannelGroups` exclusions now operate independently. Customers excluding only `Endpoint.ChannelGroups` may see App Context retries resume according to their configured retry policy. Default retry behavior is unchanged."
+      - type: improvement
+        text: "Explain when to use DataSync or App Context, and the App Context `type` and `status` limits. Clarify that a successful `grantToken()` doesn't confirm that the keyset enforces permissions. Describe how `heartbeat` and `leave` are retried and when to call `destroy()`. Amend the 15.0.0 changelog with migration and retry details."
+      - type: improvement
+        text: "Update the `fflate` dependency range from `^0.8.3` to `^0.8.4`."
   - date: 2026-12-17
     version: v15.0.0
     changes:
       - type: feature
-        text: "BREAKING CHANGES: Added Endpoint.PresenceHeartbeat, Endpoint.PresenceLeave to specify presence heartbeat and leave endpoint for retry configuration, default retry will attempt presence heartbeat and leave retries."
+        text: "BREAKING CHANGES: Heartbeat and leave requests now have dedicated retry endpoint categories: `Endpoint.PresenceHeartbeat` and `Endpoint.PresenceLeave`. Both are eligible for retries under the default Event Engine retry policy."
+      - type: feature
+        text: "Migration: a retry policy that excludes `Endpoint.Presence` must also exclude `Endpoint.PresenceHeartbeat` and `Endpoint.PresenceLeave` to keep heartbeat and leave from being retried, as before 15.0.0."
+      - type: improvement
+        text: "A failed `leave` sent on `unsubscribe()` or `unsubscribeAll()` is retried. In Node.js, a retry that is waiting keeps the process alive: with the default policy the 6 retry delays add up to about two minutes when PubNub can't be reached, not counting request time. Call `destroy()` when the client is no longer needed."
+      - type: improvement
+        text: "Failed Presence heartbeat and leave requests are now retried according to the configured retry policy, before a failed heartbeat status is reported. No scheduled heartbeat is sent while a retry is waiting."
+      - type: improvement
+        text: "Calling `destroy()` no longer waits for scheduled leave retries. Outstanding leave announcements are finalized without further retries"
+      - type: improvement
+        text: "A heartbeat cancels a pending `leave` for the same channels and groups. Without the presence event engine, a `leave` cancels a pending one-time heartbeat for the same channels and groups. A cancelled request that also covers other channels or groups is sent again for those only."
+      - type: improvement
+        text: "Without the event engine: a new heartbeat replaces one that is still pending, unsubscribe cancels a pending heartbeat and sends a replacement for the remaining channels, and a cancelled heartbeat is not reported as a failed heartbeat."
+      - type: improvement
+        text: "Updated `undici` dependency range from `^7.30.2` to `^7.30.4`."
       - type: bug
         text: "Fixes issue of mixing channels and groups in reconnect(), disconnect() call."
+      - type: bug
+        text: "A request cancelled while it waits for a retry now fails at once with a cancelled error. Before, its promise was never settled."
+      - type: bug
+        text: "Type documentation for `transactionalRequestTimeout`, `subscribeRequestTimeout` and `fileRequestTimeout` now says seconds, not milliseconds. The values were always read as seconds; behaviour is unchanged."
   - date: 2026-12-03
     version: v14.1.0
     changes:
@@ -1563,7 +1594,7 @@ supported-platforms:
       - 'Ubuntu 14.04 and up'
       - 'Windows 7 and up'
     version: 'Pubnub Javascript for Node'
-version: '15.0.0'
+version: '15.0.1'
 sdks:
   - full-name: PubNub Javascript SDK
     short-name: Javascript
@@ -1579,7 +1610,7 @@ sdks:
           - distribution-type: source
             distribution-repository: GitHub release
             package-name: pubnub.js
-            location: https://github.com/pubnub/javascript/archive/refs/tags/v15.0.0.zip
+            location: https://github.com/pubnub/javascript/archive/refs/tags/v15.0.1.zip
             requires:
               - name: 'agentkeepalive'
                 min-version: '3.5.2'
@@ -2250,7 +2281,7 @@ sdks:
           - distribution-type: library
             distribution-repository: GitHub release
             package-name: pubnub.js
-            location: https://github.com/pubnub/javascript/releases/download/v15.0.0/pubnub.15.0.0.js
+            location: https://github.com/pubnub/javascript/releases/download/v15.0.1/pubnub.15.0.1.js
             requires:
               - name: 'agentkeepalive'
                 min-version: '3.5.2'

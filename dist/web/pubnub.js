@@ -3826,7 +3826,7 @@
 	 * @internal
 	 */
 	const setDefaults$1 = (configuration) => {
-	    var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q;
+	    var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r;
 	    // Copy configuration.
 	    const configurationCopy = Object.assign({}, configuration);
 	    (_a = configurationCopy.ssl) !== null && _a !== void 0 ? _a : (configurationCopy.ssl = USE_SSL);
@@ -3869,10 +3869,20 @@
 	            delete configurationCopy.presenceTimeout;
 	        }
 	    }
+	    // An explicitly set heartbeat interval takes precedence over the derived one.
 	    if (configurationCopy.presenceTimeout !== undefined)
-	        configurationCopy.heartbeatInterval = configurationCopy.presenceTimeout / 2 - 1;
+	        (_r = configurationCopy.heartbeatInterval) !== null && _r !== void 0 ? _r : (configurationCopy.heartbeatInterval = configurationCopy.presenceTimeout / 2 - 1);
 	    else
 	        configurationCopy.presenceTimeout = PRESENCE_TIMEOUT;
+	    if (configurationCopy.heartbeatInterval !== undefined &&
+	        configurationCopy.heartbeatInterval > 0 &&
+	        configurationCopy.heartbeatInterval > (configurationCopy.presenceTimeout * 2) / 3) {
+	        // eslint-disable-next-line no-console
+	        console.warn(`WARNING: Heartbeat interval (${configurationCopy.heartbeatInterval} seconds) is above the recommended value ` +
+	            `of two thirds of presence timeout (${Math.round(((configurationCopy.presenceTimeout * 2) / 3) * 100) / 100} ` +
+	            `seconds for presence timeout of ${configurationCopy.presenceTimeout} seconds). A delayed or failed ` +
+	            `heartbeat may cause a presence timeout.`);
+	    }
 	    // Apply extended configuration defaults.
 	    let announceSuccessfulHeartbeats = ANNOUNCE_HEARTBEAT_SUCCESS;
 	    let announceFailedHeartbeats = ANNOUNCE_HEARTBEAT_FAILURE;
@@ -4416,7 +4426,8 @@
 	     * - `where now`
 	     *
 	     * **Note:** `heartbeat` and `leave` aren't part of this group. Use {@link Endpoint.PresenceHeartbeat} and
-	     * {@link Endpoint.PresenceLeave} to control their retry.
+	     * {@link Endpoint.PresenceLeave} to control their retry. Since `15.0.0`, an `excluded` list with only this value
+	     * no longer keeps `heartbeat` and `leave` from being retried: add those two values to it as well.
 	     */
 	    Endpoint["Presence"] = "PresenceEndpoint";
 	    /**
@@ -4424,6 +4435,9 @@
 	     *
 	     * This is related to the following functionality:
 	     * - `heartbeat`
+	     *
+	     * **Note:** The default retry policy (used with the event engine) retries a failed `heartbeat`. No scheduled
+	     * heartbeat is sent while a retry is waiting.
 	     */
 	    Endpoint["PresenceHeartbeat"] = "PresenceHeartbeatEndpoint";
 	    /**
@@ -4434,6 +4448,10 @@
 	     *
 	     * **Note:** With the event engine, a `leave` that is waiting for a retry is cancelled for channels and groups on
 	     * which presence is announced again (subscribed again) before it is sent.
+	     *
+	     * **Note:** The default retry policy (used with the event engine) retries a failed `leave`. A retry that is waiting
+	     * keeps a Node.js process alive (about two minutes with the default policy when PubNub can't be reached). Call
+	     * `destroy()` when the client is no longer needed: it sends `leave` once, without retries.
 	     */
 	    Endpoint["PresenceLeave"] = "PresenceLeaveEndpoint";
 	    /**
@@ -4642,7 +4660,7 @@
 	    else if (req.path.startsWith('/v1/channel-registration/'))
 	        endpoint = Endpoint.ChannelGroups;
 	    else if (req.path.startsWith('/v2/objects/'))
-	        endpoint = Endpoint.ChannelGroups;
+	        endpoint = Endpoint.AppContext;
 	    else if (req.path.startsWith('/v1/push/') || req.path.startsWith('/v2/push/'))
 	        endpoint = Endpoint.DevicePushNotifications;
 	    else if (req.path.startsWith('/v1/files/'))
@@ -4999,7 +5017,7 @@
 	            return base.PubNubFile;
 	        },
 	        get version() {
-	            return '15.0.0';
+	            return '15.0.1';
 	        },
 	        getVersion() {
 	            return this.version;
@@ -9702,15 +9720,8 @@
 	        }
 	    }
 	    unsubscribe({ channels = [], channelGroups = [] }) {
-	        // A name which already is a presence channel or group (`<name>-pnpres`) doesn't get the suffix a second time.
-	        const withPresenceNames = (names) => [
-	            ...names,
-	            ...names.filter((name) => !name.endsWith('-pnpres')).map((name) => `${name}-pnpres`),
-	        ];
-	        const channelsToRemove = withPresenceNames(channels);
-	        const groupsToRemove = withPresenceNames(channelGroups);
-	        const filteredChannels = this.channels.filter((c) => !channelsToRemove.includes(c));
-	        const filteredGroups = this.groups.filter((g) => !groupsToRemove.includes(g));
+	        const filteredChannels = this.channels.filter((channel) => !channels.includes(channel));
+	        const filteredGroups = this.groups.filter((group) => !channelGroups.includes(group));
 	        if (filteredChannels.length !== this.channels.length || filteredGroups.length !== this.groups.length) {
 	            const channelsToLeave = Array.from(new Set(this.channels.filter((c) => channels.includes(c))));
 	            const groupsToLeave = Array.from(new Set(this.groups.filter((g) => channelGroups.includes(g))));
@@ -10146,10 +10157,9 @@
 	     * @returns Receiver instance with updated channels and channel groups.
 	     */
 	    remove(input) {
-	        if (input._channelGroups.size > 0)
-	            this._channelGroups = new Set([...this._channelGroups].filter((value) => !input._channelGroups.has(value)));
-	        if (input._channels.size > 0)
-	            this._channels = new Set([...this._channels].filter((value) => !input._channels.has(value)));
+	        input._channelGroups.forEach((group) => this._channelGroups.delete(group));
+	        input._channels.forEach((channel) => this._channels.delete(channel));
+	        this.isEmpty = this._channels.size === 0 && this._channelGroups.size === 0;
 	        return this;
 	    }
 	    /**
@@ -10645,8 +10655,13 @@
 	        this.subscriptions.splice(index, 1);
 	        if (!clone)
 	            subscription.state.removeParentState(this);
-	        // Update subscription input.
-	        this.subscriptionInput.remove(subscription.state.subscriptionInput);
+	        const removed = new SubscriptionInput(subscription.state.subscriptionInput);
+	        for (const remaining of this.subscriptions) {
+	            removed.remove(remaining.state.subscriptionInput);
+	            if (removed.isEmpty)
+	                return;
+	        }
+	        this.subscriptionInput.remove(removed);
 	    }
 	    /**
 	     * Remove any registered subscription object.
@@ -10764,7 +10779,7 @@
 	    subscriptionInput(forUnsubscribe = false) {
 	        let subscriptionInput = this.state.subscriptionInput;
 	        this.state.subscriptions.forEach((subscription) => {
-	            if (forUnsubscribe && subscription.state.entity.subscriptionsCount > 0)
+	            if (forUnsubscribe && subscription.subscriptionInput(true).isEmpty)
 	                subscriptionInput = subscriptionInput.without(subscription.state.subscriptionInput);
 	        });
 	        return subscriptionInput;
@@ -10815,10 +10830,9 @@
 	    invalidate(forDestroy = false) {
 	        const subscriptions = forDestroy ? this.state.subscriptions.slice(0) : this.state.subscriptions;
 	        subscriptions.forEach((subscription) => {
-	            if (forDestroy) {
-	                subscription.state.entity.decreaseSubscriptionCount(this.state.id);
+	            subscription.state.entity.decreaseSubscriptionCount(this.state.id);
+	            if (forDestroy)
 	                subscription.removeParentSet(this);
-	            }
 	            subscription.invalidate(forDestroy);
 	        });
 	        if (forDestroy)
@@ -10973,8 +10987,11 @@
 	     * @internal
 	     */
 	    unregister(subscriptions) {
-	        const activeSubscriptions = (subscriptions !== null && subscriptions !== void 0 ? subscriptions : this.state.subscriptions);
-	        activeSubscriptions.forEach(({ state }) => state.entity.decreaseSubscriptionCount(this.state.id));
+	        const activeSubscriptions = subscriptions !== null && subscriptions !== void 0 ? subscriptions : this.state.subscriptions;
+	        activeSubscriptions.forEach(({ state }) => {
+	            if (!subscriptions || !this.state.subscriptions.some((remaining) => remaining.state.entity === state.entity))
+	                state.entity.decreaseSubscriptionCount(this.state.id);
+	        });
 	        this.state.client.logger.trace(this.subscriptionType, () => {
 	            if (!subscriptions) {
 	                return {
@@ -11146,7 +11163,7 @@
 	     * @internal
 	     */
 	    subscriptionInput(forUnsubscribe = false) {
-	        if (forUnsubscribe && this.state.entity.subscriptionsCount > 0)
+	        if (forUnsubscribe && this.state.subscriptionInput.length === 1 && this.state.entity.subscriptionsCount > 0)
 	            return new SubscriptionInput({});
 	        return this.state.subscriptionInput;
 	    }
@@ -11198,8 +11215,7 @@
 	     * @internal
 	     */
 	    invalidate(forDestroy = false) {
-	        if (forDestroy)
-	            this.state.entity.decreaseSubscriptionCount(this.state.id);
+	        this.state.entity.decreaseSubscriptionCount(this.state.id);
 	        this.handledUpdates.splice(0, this.handledUpdates.length);
 	        super.invalidate(forDestroy);
 	    }
@@ -19079,7 +19095,11 @@
 	        throw pubNubError;
 	    }
 	    /**
-	     * Unsubscribe from all channels and groups.
+	     * Unsubscribe from all channels and groups and stop the client.
+	     *
+	     * Call it when the client is no longer needed. Unless `isOffline` is set, `leave` is sent once, without retries:
+	     * a `leave` that is still waiting for a retry is cancelled and sent once more, so retries don't keep the client (or
+	     * a Node.js process) alive.
 	     *
 	     * @param [isOffline] - Whether `offline` presence should be notified or not.
 	     */
@@ -19397,7 +19417,7 @@
 	                            details = "Can't unregister event handle capable because entities still in use:";
 	                        return { messageType: 'object', message: { entities: _entitiesInUse }, details };
 	                    });
-	                    subscriptionInput.remove(new SubscriptionInput({ channels: _channelsInUse, channelGroups: _channelGroupsInUse }));
+	                    subscriptionInput = subscriptionInput.without(new SubscriptionInput({ channels: _channelsInUse, channelGroups: _channelGroupsInUse }));
 	                    if (subscriptionInput.isEmpty)
 	                        return;
 	                }
@@ -19470,6 +19490,10 @@
 	    }
 	    /**
 	     * Unsubscribe from specified channels and groups real-time events.
+	     *
+	     * **Note:** With a retry policy that retries `leave` (the default one with the event engine), a failed `leave` is
+	     * retried, and a retry that is waiting keeps a Node.js process alive. Call {@link destroy} when the client is no
+	     * longer needed.
 	     *
 	     * @param parameters - Request configuration parameters.
 	     */
@@ -19553,14 +19577,20 @@
 	    }
 	    /**
 	     * Unsubscribe from all channels and groups.
+	     *
+	     * **Note:** With a retry policy that retries `leave` (the default one with the event engine), a failed `leave` is
+	     * retried, and a retry that is waiting keeps a Node.js process alive. Call {@link destroy} when the client is no
+	     * longer needed.
 	     */
 	    unsubscribeAll() {
 	        {
 	            this.logger.debug('PubNub', 'Unsubscribe all channels and groups');
 	            // Keeping a subscription set instance after invalidation so to make it possible to deliver the expected
-	            // disconnection status.
-	            if (this._globalSubscriptionSet)
+	            // disconnection status. Its members are released so the next `subscribe()` doesn't restore them.
+	            if (this._globalSubscriptionSet) {
 	                this._globalSubscriptionSet.invalidate(false);
+	                this._globalSubscriptionSet.removeSubscriptions(this._globalSubscriptionSet.subscriptions);
+	            }
 	            Object.values(this.eventHandleCapable).forEach((subscription) => subscription.invalidate(false));
 	            this.eventHandleCapable = {};
 	            if (this.subscriptionManager)
@@ -20315,7 +20345,8 @@
 	    /**
 	     * Grant token permission.
 	     *
-	     * Generate an access token with requested permissions.
+	     * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+	     * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
 	     *
 	     * @param parameters - Request configuration parameters.
 	     * @param [callback] - Request completion handler callback.
@@ -20429,7 +20460,11 @@
 	    // --------------------------------------------------------
 	    // region App Context API
 	    /**
-	     * PubNub App Context API group.
+	     * Legacy App Context API for user and channel metadata and memberships.
+	     * For new apps, use `pubnub.dataSync` where available.
+	     *
+	     * App Context remains supported for keysets that already use it. DataSync uses a different
+	     * data model and is not a drop-in replacement.
 	     */
 	    get objects() {
 	        return this._objects;
@@ -20439,7 +20474,11 @@
 	    // --------------------------------------------------------
 	    // region DataSync API
 	    /**
-	     * PubNub DataSync API group.
+	     * DataSync is the recommended API for new apps. It models users, channels, and memberships
+	     * as typed entities and relationships.
+	     *
+	     * Enable DataSync and Access Manager on your keyset before making requests.
+	     * If your keyset already uses App Context, keep using `pubnub.objects`.
 	     */
 	    get dataSync() {
 	        return this._dataSync;

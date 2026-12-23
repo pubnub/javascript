@@ -1,11 +1,34 @@
+## v15.0.1
+December 23 2026
+
+#### Fixed
+- An explicitly set `heartbeatInterval` is no longer overridden by the value derived from `presenceTimeout`. Clients that set both options may send heartbeats at a different rate than before.
+- Unsubscribing one of two listeners on the same channel no longer leaks presence or drops the other. After unsubscribeAll(), new subscriptions unsubscribe cleanly and old channels don't come back. Fixed the following issues reported by [@pubnub-mrruby](https://github.com/pubnub-mrruby): [#576](https://github.com/pubnub/javascript/issues/576).
+- Fixed App Context requests being incorrectly classified as Channel Groups requests for retry configuration. `Endpoint.AppContext` and `Endpoint.ChannelGroups` exclusions now operate independently. Customers excluding only `Endpoint.ChannelGroups` may see App Context retries resume according to their configured retry policy. Default retry behavior is unchanged.
+
+#### Modified
+- Explain when to use DataSync or App Context, and the App Context `type` and `status` limits. Clarify that a successful `grantToken()` doesn't confirm that the keyset enforces permissions. Describe how `heartbeat` and `leave` are retried and when to call `destroy()`. Amend the 15.0.0 changelog with migration and retry details. Fixed the following issues reported by [@pubnub-mrruby](https://github.com/pubnub-mrruby) and [@pubnub-mrruby](https://github.com/pubnub-mrruby): [#575](https://github.com/pubnub/javascript/issues/575) and [#574](https://github.com/pubnub/javascript/issues/574).
+- Update the `fflate` dependency range from `^0.8.3` to `^0.8.4`.
+
 ## v15.0.0
 December 17 2026
 
 #### Added
-- **BREAKING CHANGES**: Added Endpoint.PresenceHeartbeat, Endpoint.PresenceLeave to specify presence heartbeat and leave endpoint for retry configuration, default retry will attempt presence heartbeat and leave retries.
+- **BREAKING CHANGES**: Heartbeat and leave requests now have dedicated retry endpoint categories: `Endpoint.PresenceHeartbeat` and `Endpoint.PresenceLeave`. Both are eligible for retries under the default Event Engine retry policy.
+- **Migration**: A retry policy that excludes `Endpoint.Presence` must also exclude `Endpoint.PresenceHeartbeat` and `Endpoint.PresenceLeave` to keep heartbeat and leave from being retried, as before 15.0.0.
+
+#### Modified
+- A failed `leave` sent on `unsubscribe()` or `unsubscribeAll()` is retried. In Node.js, a retry that is waiting keeps the process alive: with the default policy the 6 retry delays add up to about two minutes when PubNub can't be reached, not counting request time. Call `destroy()` when the client is no longer needed.
+- Failed Presence heartbeat and leave requests are now retried according to the configured retry policy, before a failed heartbeat status is reported. No scheduled heartbeat is sent while a retry is waiting.
+- Calling `destroy()` no longer waits for scheduled leave retries. Outstanding leave announcements are finalized without further retries.
+- A heartbeat cancels a pending `leave` for the same channels and groups. Without the presence event engine, a `leave` cancels a pending one-time heartbeat for the same channels and groups. A cancelled request that also covers other channels or groups is sent again for those only.
+- Without the event engine: a new heartbeat replaces one that is still pending, unsubscribe cancels a pending heartbeat and sends a replacement for the remaining channels, and a cancelled heartbeat is not reported as a failed heartbeat.
+- Updated `undici` dependency range from `^7.30.2` to `^7.30.4`.
 
 #### Fixed
-- Fixes issue of mixing channels and groups in reconnect(), disconnect() call. Fixed the following issues reported by [@jasonkuhrt](https://github.com/jasonkuhrt) and [@jasonkuhrt](https://github.com/jasonkuhrt): [#578](https://github.com/pubnub/javascript/issues/578) and [#577](https://github.com/pubnub/javascript/issues/577).
+- Fixes issue of mixing channels and groups in reconnect(), disconnect() call. Fixed the following issues reported by [@jasonkuhrt](https://github.com/jasonkuhrt): [#578](https://github.com/pubnub/javascript/issues/578) and [#577](https://github.com/pubnub/javascript/issues/577).
+- A request cancelled while it waits for a retry now fails at once with a cancelled error. Before, its promise was never settled.
+- Type documentation for `transactionalRequestTimeout`, `subscribeRequestTimeout` and `fileRequestTimeout` now says seconds, not milliseconds. The values were always read as seconds; behaviour is unchanged.
 
 ## v14.1.0
 December 03 2026

@@ -3,7 +3,7 @@ import nock from 'nock';
 
 import { asResponse, allUsers, user1 } from './fixtures';
 import PubNub from '../../../../src/node/index';
-import { RetryPolicy } from '../../../../src/core/components/retry-policy.js';
+import { Endpoint, RetryPolicy } from '../../../../src/core/components/retry-policy.js';
 import utils from '../../../utils';
 
 describe('objects UUID', () => {
@@ -380,6 +380,58 @@ describe('objects UUID', () => {
       expect(scope.isDone()).to.be.true;
 
       pubnubWithRetry.destroy(true);
+    });
+
+    [
+      { excluded: Endpoint.AppContext, requests: 1 },
+      { excluded: Endpoint.ChannelGroups, requests: 3 },
+    ].forEach(({ excluded, requests }) => {
+      it(`should send ${requests} request(s) on 503 error when only ${excluded} is excluded`, async () => {
+        let calls = 0;
+
+        // Retry delays are at least 2 seconds (policy validation), so run the retries without waiting.
+        const originalSetTimeout = global.setTimeout;
+        global.setTimeout = ((handler: (...handlerArgs: unknown[]) => void, timeout?: number, ...args: unknown[]) =>
+          originalSetTimeout(
+            handler,
+            timeout !== undefined && timeout >= 1000 ? 1 : timeout,
+            ...args,
+          )) as typeof global.setTimeout;
+
+        utils
+          .createNock()
+          .get(`/v2/objects/${SUBSCRIBE_KEY}/uuids/${UUID}`)
+          .times(3)
+          .query(true)
+          .reply(() => {
+            calls++;
+            return [503, { status: 503, error: { message: 'Service unavailable.', source: 'objects' } }];
+          });
+
+        const pubnubWithRetry = new PubNub({
+          subscribeKey: SUBSCRIBE_KEY,
+          publishKey: PUBLISH_KEY,
+          uuid: UUID,
+          // @ts-expect-error Force override default value.
+          useRequestId: false,
+          authKey: AUTH_KEY,
+          retryConfiguration: RetryPolicy.LinearRetryPolicy({ delay: 2, maximumRetry: 2, excluded: [excluded] }),
+        });
+
+        let caughtError: any;
+        try {
+          await pubnubWithRetry.objects.getUUIDMetadata({ uuid: UUID });
+        } catch (error) {
+          caughtError = error;
+        } finally {
+          global.setTimeout = originalSetTimeout;
+          pubnubWithRetry.destroy(true);
+        }
+
+        expect(calls).to.equal(requests);
+        expect(caughtError).to.exist;
+        expect(caughtError.status.statusCode).to.equal(503);
+      });
     });
   });
 });

@@ -1350,7 +1350,11 @@ export class PubNubCore<
   }
 
   /**
-   * Unsubscribe from all channels and groups.
+   * Unsubscribe from all channels and groups and stop the client.
+   *
+   * Call it when the client is no longer needed. Unless `isOffline` is set, `leave` is sent once, without retries:
+   * a `leave` that is still waiting for a retry is cancelled and sent once more, so retries don't keep the client (or
+   * a Node.js process) alive.
    *
    * @param [isOffline] - Whether `offline` presence should be notified or not.
    */
@@ -1792,7 +1796,7 @@ export class PubNubCore<
             return { messageType: 'object', message: { entities: _entitiesInUse }, details };
           });
 
-          subscriptionInput.remove(
+          subscriptionInput = subscriptionInput.without(
             new SubscriptionInput({ channels: _channelsInUse, channelGroups: _channelGroupsInUse }),
           );
 
@@ -1887,6 +1891,10 @@ export class PubNubCore<
   /**
    * Unsubscribe from specified channels and groups real-time events.
    *
+   * **Note:** With a retry policy that retries `leave` (the default one with the event engine), a failed `leave` is
+   * retried, and a retry that is waiting keeps a Node.js process alive. Call {@link destroy} when the client is no
+   * longer needed.
+   *
    * @param parameters - Request configuration parameters.
    */
   public unsubscribe(parameters: Presence.PresenceLeaveParameters): void {
@@ -1975,14 +1983,21 @@ export class PubNubCore<
 
   /**
    * Unsubscribe from all channels and groups.
+   *
+   * **Note:** With a retry policy that retries `leave` (the default one with the event engine), a failed `leave` is
+   * retried, and a retry that is waiting keeps a Node.js process alive. Call {@link destroy} when the client is no
+   * longer needed.
    */
   public unsubscribeAll() {
     if (process.env.SUBSCRIBE_MODULE !== 'disabled') {
       this.logger.debug('PubNub', 'Unsubscribe all channels and groups');
 
       // Keeping a subscription set instance after invalidation so to make it possible to deliver the expected
-      // disconnection status.
-      if (this._globalSubscriptionSet) this._globalSubscriptionSet.invalidate(false);
+      // disconnection status. Its members are released so the next `subscribe()` doesn't restore them.
+      if (this._globalSubscriptionSet) {
+        this._globalSubscriptionSet.invalidate(false);
+        this._globalSubscriptionSet.removeSubscriptions(this._globalSubscriptionSet.subscriptions);
+      }
 
       Object.values(this.eventHandleCapable).forEach((subscription) => subscription.invalidate(false));
       this.eventHandleCapable = {};
@@ -3170,7 +3185,8 @@ export class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    * @param callback - Request completion handler callback.
@@ -3180,7 +3196,8 @@ export class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate an access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    *
@@ -3191,7 +3208,8 @@ export class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate an access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    * @param [callback] - Request completion handler callback.
@@ -3479,7 +3497,11 @@ export class PubNubCore<
   // region App Context API
 
   /**
-   * PubNub App Context API group.
+   * Legacy App Context API for user and channel metadata and memberships.
+   * For new apps, use `pubnub.dataSync` where available.
+   *
+   * App Context remains supported for keysets that already use it. DataSync uses a different
+   * data model and is not a drop-in replacement.
    */
   get objects(): PubNubObjects {
     return this._objects;
@@ -3491,7 +3513,11 @@ export class PubNubCore<
   // region DataSync API
 
   /**
-   * PubNub DataSync API group.
+   * DataSync is the recommended API for new apps. It models users, channels, and memberships
+   * as typed entities and relationships.
+   *
+   * Enable DataSync and Access Manager on your keyset before making requests.
+   * If your keyset already uses App Context, keep using `pubnub.objects`.
    */
   get dataSync(): PubNubDataSync {
     return this._dataSync;

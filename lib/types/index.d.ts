@@ -389,7 +389,11 @@ declare class PubNubCore<
     subscriptionOptions?: PubNub.SubscriptionOptions;
   }): PubNub.SubscriptionSet;
   /**
-   * Unsubscribe from all channels and groups.
+   * Unsubscribe from all channels and groups and stop the client.
+   *
+   * Call it when the client is no longer needed. Unless `isOffline` is set, `leave` is sent once, without retries:
+   * a `leave` that is still waiting for a retry is cancelled and sent once more, so retries don't keep the client (or
+   * a Node.js process) alive.
    *
    * @param [isOffline] - Whether `offline` presence should be notified or not.
    */
@@ -479,11 +483,19 @@ declare class PubNubCore<
   /**
    * Unsubscribe from specified channels and groups real-time events.
    *
+   * **Note:** With a retry policy that retries `leave` (the default one with the event engine), a failed `leave` is
+   * retried, and a retry that is waiting keeps a Node.js process alive. Call {@link destroy} when the client is no
+   * longer needed.
+   *
    * @param parameters - Request configuration parameters.
    */
   unsubscribe(parameters: PubNub.Presence.PresenceLeaveParameters): void;
   /**
    * Unsubscribe from all channels and groups.
+   *
+   * **Note:** With a retry policy that retries `leave` (the default one with the event engine), a failed `leave` is
+   * retried, and a retry that is waiting keeps a Node.js process alive. Call {@link destroy} when the client is no
+   * longer needed.
    */
   unsubscribeAll(): void;
   /**
@@ -727,7 +739,8 @@ declare class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    * @param callback - Request completion handler callback.
@@ -739,7 +752,8 @@ declare class PubNubCore<
   /**
    * Grant token permission.
    *
-   * Generate an access token with requested permissions.
+   * Issue a token on your server. A successful grant does not confirm that the keyset enforces
+   * permissions. Check that Access Manager is enabled on the keyset in the Admin Portal.
    *
    * @param parameters - Request configuration parameters.
    *
@@ -837,11 +851,19 @@ declare class PubNubCore<
    */
   audit(parameters: PubNub.PAM.AuditParameters): Promise<PubNub.PAM.PermissionsResponse>;
   /**
-   * PubNub App Context API group.
+   * Legacy App Context API for user and channel metadata and memberships.
+   * For new apps, use `pubnub.dataSync` where available.
+   *
+   * App Context remains supported for keysets that already use it. DataSync uses a different
+   * data model and is not a drop-in replacement.
    */
   get objects(): PubNub.PubNubObjects;
   /**
-   * PubNub DataSync API group.
+   * DataSync is the recommended API for new apps. It models users, channels, and memberships
+   * as typed entities and relationships.
+   *
+   * Enable DataSync and Access Manager on your keyset before making requests.
+   * If your keyset already uses App Context, keep using `pubnub.objects`.
    */
   get dataSync(): PubNub.PubNubDataSync;
   /**
@@ -2843,13 +2865,19 @@ declare namespace PubNub {
     /**
      * How long the server will consider the client alive for presence.The value is in seconds.
      *
+     * When set and {@link heartbeatInterval} isn't set, the heartbeat interval defaults to `presenceTimeout / 2 - 1`.
+     *
      * @default `300`
      */
     presenceTimeout?: number;
     /**
      * How often the client will announce itself to server. The value is in seconds.
      *
-     * @default `not set`
+     * An explicitly set value is used as-is, even when {@link presenceTimeout} is set. The recommended value is two
+     * thirds of {@link presenceTimeout}, which minimizes your transactions and saves load on our servers. The SDK warns
+     * when it is larger. `0` disables heartbeats.
+     *
+     * @default `not set` (`presenceTimeout / 2 - 1` when {@link presenceTimeout} is set)
      */
     heartbeatInterval?: number;
     /**
@@ -2963,7 +2991,10 @@ declare namespace PubNub {
      * **Note:** With disabled implicit heartbeat this feature may cause `timeout` if there is
      * constant activity on subscribed channels / groups.
      *
-     * @default `true`
+     * **Note:** Used only with the legacy subscription manager (`enableEventEngine: false`). The
+     * event engine ignores this option and sends heartbeats every `heartbeatInterval`.
+     *
+     * @default `false`
      */
     useSmartHeartbeat?: boolean;
     /**
@@ -3112,7 +3143,8 @@ declare namespace PubNub {
      * - `where now`
      *
      * **Note:** `heartbeat` and `leave` aren't part of this group. Use {@link Endpoint.PresenceHeartbeat} and
-     * {@link Endpoint.PresenceLeave} to control their retry.
+     * {@link Endpoint.PresenceLeave} to control their retry. Since `15.0.0`, an `excluded` list with only this value
+     * no longer keeps `heartbeat` and `leave` from being retried: add those two values to it as well.
      */
     Presence = 'PresenceEndpoint',
     /**
@@ -3120,6 +3152,9 @@ declare namespace PubNub {
      *
      * This is related to the following functionality:
      * - `heartbeat`
+     *
+     * **Note:** The default retry policy (used with the event engine) retries a failed `heartbeat`. No scheduled
+     * heartbeat is sent while a retry is waiting.
      */
     PresenceHeartbeat = 'PresenceHeartbeatEndpoint',
     /**
@@ -3130,6 +3165,10 @@ declare namespace PubNub {
      *
      * **Note:** With the event engine, a `leave` that is waiting for a retry is cancelled for channels and groups on
      * which presence is announced again (subscribed again) before it is sent.
+     *
+     * **Note:** The default retry policy (used with the event engine) retries a failed `leave`. A retry that is waiting
+     * keeps a Node.js process alive (about two minutes with the default policy when PubNub can't be reached). Call
+     * `destroy()` when the client is no longer needed: it sends `leave` once, without retries.
      */
     PresenceLeave = 'PresenceLeaveEndpoint',
     /**
@@ -7342,11 +7381,13 @@ declare namespace PubNub {
        */
       id: string;
       /**
-       * App Context objects relation status.
+       * Membership status. App Context allows up to 50 characters: letters, digits, and periods only.
+       * Hyphens and underscores are not allowed.
        */
       status?: string;
       /**
-       * App Context objects relation type.
+       * Membership type. App Context allows up to 50 characters: letters, digits, and periods only.
+       * Hyphens and underscores are not allowed.
        */
       type?: string;
       /**
@@ -7801,11 +7842,13 @@ declare namespace PubNub {
        */
       profileUrl?: string;
       /**
-       * User's object type information.
+       * User type. App Context allows up to 50 characters: letters, digits, and periods only.
+       * Hyphens and underscores are not allowed.
        */
       type?: string;
       /**
-       * User's object status.
+       * User status. App Context allows up to 50 characters: letters, digits, and periods only.
+       * Hyphens and underscores are not allowed.
        */
       status?: string;
     };
@@ -7947,11 +7990,13 @@ declare namespace PubNub {
        */
       description?: string;
       /**
-       * Channel's object type information.
+       * Channel type. App Context allows up to 50 characters: letters, digits, and periods only.
+       * Hyphens and underscores are not allowed.
        */
       type?: string;
       /**
-       * Channel's object status.
+       * Channel status. App Context allows up to 50 characters: letters, digits, and periods only.
+       * Hyphens and underscores are not allowed.
        */
       status?: string;
     };
