@@ -313,7 +313,8 @@ export class FetchMessagesRequest extends AbstractRequest<History.FetchMessagesR
     error?: string;
   }> {
     const { crypto, logVerbosity } = this.parameters;
-    if (!crypto || typeof payload.message !== 'string') return { payload: payload.message };
+    if (!crypto || typeof payload.message !== 'string')
+      return { payload: this.withFileUrl(channel, payload.message, payload.message_type) };
 
     let decryptedPayload: History.FetchedMessage['message'];
     let error: string | undefined;
@@ -330,27 +331,29 @@ export class FetchMessagesRequest extends AbstractRequest<History.FetchMessagesR
       error = `Error while decrypting message content: ${(err as Error).message}`;
     }
 
-    if (
-      !error &&
-      decryptedPayload &&
-      payload.message_type == History.PubNubMessageType.Files &&
-      typeof decryptedPayload === 'object' &&
-      this.isFileMessage(decryptedPayload)
-    ) {
-      const fileMessage = decryptedPayload;
-      return {
-        payload: {
-          message: fileMessage.message,
-          file: {
-            ...fileMessage.file,
-            url: this.parameters.getFileUrl({ channel, id: fileMessage.file.id, name: fileMessage.file.name }),
-          },
-        },
-        error,
-      };
-    }
+    return { payload: this.withFileUrl(channel, decryptedPayload, payload.message_type), error };
+  }
 
-    return { payload: decryptedPayload, error };
+  /**
+   * Add file download Url to the file message.
+   *
+   * @param channel - Channel from which message has been fetched.
+   * @param message - Plain or decrypted message payload.
+   * @param messageType - PubNub-defined message type.
+   *
+   * @returns File message with download Url or unchanged `message` if it isn't a file message.
+   */
+  private withFileUrl(
+    channel: string,
+    message: History.FetchedMessage['message'],
+    messageType?: History.PubNubMessageType | null,
+  ): History.FetchedMessage['message'] {
+    // Url can't be generated when file sharing module disabled.
+    if (process.env.FILE_SHARING_MODULE === 'disabled') return message;
+    if (messageType !== History.PubNubMessageType.Files || !this.isFileMessage(message)) return message;
+
+    const { id, name } = message.file;
+    return { ...message, file: { ...message.file, url: this.parameters.getFileUrl({ channel, id, name }) } };
   }
 
   /**
@@ -361,6 +364,7 @@ export class FetchMessagesRequest extends AbstractRequest<History.FetchMessagesR
    * @returns `true` if payload can be {@link History#FileMessage|FileMessage}.
    */
   private isFileMessage(payload: History.FetchedMessage['message']): payload is History.FileMessage['message'] {
-    return (payload as History.FileMessage['message']).file !== undefined;
+    const file = (payload as Partial<History.FileMessage['message']> | null)?.file;
+    return typeof file === 'object' && file !== null;
   }
 }

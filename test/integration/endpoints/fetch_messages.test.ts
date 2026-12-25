@@ -567,6 +567,100 @@ describe('fetch messages endpoints', () => {
     });
   });
 
+  describe('file message download URL', () => {
+    const file = { id: 'file-id', name: 'file-name', 'mime-type': 'image/png', size: 1024 };
+    const fileMessage = { message: 'Hello', file };
+    let fileSharingModule: string | undefined;
+
+    beforeEach(() => {
+      nock.disableNetConnect();
+      fileSharingModule = process.env.FILE_SHARING_MODULE;
+    });
+
+    afterEach(() => {
+      if (fileSharingModule === undefined) delete process.env.FILE_SHARING_MODULE;
+      else process.env.FILE_SHARING_MODULE = fileSharingModule;
+    });
+
+    const mockHistory = (message: unknown, messageType: number | null = 4) =>
+      utils
+        .createNock()
+        .get(`/v3/history/sub-key/${subscribeKey}/channel/ch1`)
+        .query(true)
+        .reply(
+          200,
+          { channels: { ch1: [{ message, timetoken: '16048329933709932', message_type: messageType, uuid: 'id' }] } },
+          { 'content-type': 'text/javascript' },
+        );
+
+    const fetchMessage = async () => (await pubnub.fetchMessages({ channels: ['ch1'] })).channels.ch1[0];
+    const fileUrl = () => pubnub.getFileUrl({ channel: 'ch1', id: file.id, name: file.name });
+
+    it('adds URL when crypto module not configured', async () => {
+      mockHistory(fileMessage);
+
+      const { message } = await fetchMessage();
+      assert.deepEqual(message, { message: 'Hello', file: { ...file, url: fileUrl() } });
+    });
+
+    it('adds URL when crypto module not configured and callback used', (done) => {
+      mockHistory(fileMessage);
+
+      pubnub.fetchMessages({ channels: ['ch1'] }, (status, response) => {
+        try {
+          assert.equal(status.error, false);
+          assert(response !== null);
+          const { message } = response.channels.ch1[0];
+          assert.deepEqual(message, { message: 'Hello', file: { ...file, url: fileUrl() } });
+          done();
+        } catch (error) {
+          done(error);
+        }
+      });
+    });
+
+    it('adds URL to unencrypted message when crypto module configured', async () => {
+      pubnub.setCipherKey('cipherKey');
+      mockHistory(fileMessage);
+
+      const fetched = await fetchMessage();
+      assert.deepEqual(fetched.message, { message: 'Hello', file: { ...file, url: fileUrl() } });
+      assert.equal(fetched.error, undefined);
+    });
+
+    it('adds URL to encrypted message', async () => {
+      pubnub.setCipherKey('cipherKey');
+      mockHistory(await pubnub.encrypt(JSON.stringify(fileMessage)));
+
+      const { message } = await fetchMessage();
+      assert.deepEqual(message, { message: 'Hello', file: { ...file, url: fileUrl() } });
+    });
+
+    it('keeps payload which is not a file message', async () => {
+      const cases: [unknown, number | null][] = [
+        [fileMessage, null],
+        [{ text: 'hello' }, 4],
+        [{ message: 'Hello', file: null }, 4],
+        ['hello', 4],
+        [null, 4],
+      ];
+
+      for (const [payload, messageType] of cases) {
+        mockHistory(payload, messageType);
+        const { message } = await fetchMessage();
+        assert.deepEqual(message, payload);
+      }
+    });
+
+    it('keeps payload when FILE_SHARING_MODULE disabled', async () => {
+      process.env.FILE_SHARING_MODULE = 'disabled';
+      mockHistory(fileMessage);
+
+      const { message } = await fetchMessage();
+      assert.deepEqual(message, fileMessage);
+    });
+  });
+
   it('handles various encryption failure scenarios', (done) => {
     nock.disableNetConnect();
     const scope = utils
