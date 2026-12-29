@@ -12185,7 +12185,7 @@
 	        return __awaiter(this, void 0, void 0, function* () {
 	            const { crypto, logVerbosity } = this.parameters;
 	            if (!crypto || typeof payload.message !== 'string')
-	                return { payload: payload.message };
+	                return this.withFileUrl(channel, payload.message, payload.message_type);
 	            let decryptedPayload;
 	            let error;
 	            try {
@@ -12201,22 +12201,34 @@
 	                decryptedPayload = payload.message;
 	                error = `Error while decrypting message content: ${err.message}`;
 	            }
-	            if (!error &&
-	                decryptedPayload &&
-	                payload.message_type == PubNubMessageType.Files &&
-	                typeof decryptedPayload === 'object' &&
-	                this.isFileMessage(decryptedPayload)) {
-	                const fileMessage = decryptedPayload;
-	                return {
-	                    payload: {
-	                        message: fileMessage.message,
-	                        file: Object.assign(Object.assign({}, fileMessage.file), { url: this.parameters.getFileUrl({ channel, id: fileMessage.file.id, name: fileMessage.file.name }) }),
-	                    },
-	                    error,
-	                };
-	            }
-	            return { payload: decryptedPayload, error };
+	            const processed = this.withFileUrl(channel, decryptedPayload, payload.message_type);
+	            // Decryption error takes precedence (payload which failed to decrypt is never treated as a file message).
+	            return { payload: processed.payload, error: error !== null && error !== void 0 ? error : processed.error };
 	        });
+	    }
+	    /**
+	     * Add file download Url to the file message.
+	     *
+	     * @param channel - Channel from which message has been fetched.
+	     * @param message - Plain or decrypted message payload.
+	     * @param messageType - PubNub-defined message type.
+	     *
+	     * @returns File message with download Url, or unchanged `message` if it isn't a file message or the Url can't be
+	     * created (in the latter case with `error`).
+	     */
+	    withFileUrl(channel, message, messageType) {
+	        if (messageType !== PubNubMessageType.Files || !this.isFileMessage(message))
+	            return { payload: message };
+	        const { id, name } = message.file;
+	        try {
+	            return {
+	                payload: Object.assign(Object.assign({}, message), { file: Object.assign(Object.assign({}, message.file), { url: this.parameters.getFileUrl({ channel, id, name }) }) }),
+	            };
+	        }
+	        catch (_a) {
+	            // A file part without a buildable download url is reported on the item instead of failing the whole page.
+	            return { payload: message, error: `Unable to create file download url.` };
+	        }
 	    }
 	    /**
 	     * Check whether `payload` potentially represents file message.
@@ -12226,7 +12238,8 @@
 	     * @returns `true` if payload can be {@link History#FileMessage|FileMessage}.
 	     */
 	    isFileMessage(payload) {
-	        return payload.file !== undefined;
+	        const file = payload === null || payload === void 0 ? void 0 : payload.file;
+	        return typeof file === 'object' && file !== null;
 	    }
 	}
 
