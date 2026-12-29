@@ -505,7 +505,8 @@ export type File = Event &
     };
 
     /**
-     * Decryption error message in case of failure.
+     * Error message in case of failure: the payload could not be decrypted, the file information payload is
+     * missing or has an unexpected data type, or the file download url could not be created.
      */
     error?: string;
   };

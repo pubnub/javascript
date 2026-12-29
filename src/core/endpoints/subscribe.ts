@@ -1287,11 +1287,16 @@ export class BaseSubscribeRequest extends AbstractRequest<Subscription.Subscript
     else {
       event.message = file.message;
       if (file.file) {
-        event.file = {
-          id: file.file.id,
-          name: file.file.name,
-          url: this.parameters.getFileUrl({ id: file.file.id, name: file.file.name, channel }),
-        };
+        try {
+          event.file = {
+            id: file.file.id,
+            name: file.file.name,
+            url: this.parameters.getFileUrl({ id: file.file.id, name: file.file.name, channel }),
+          };
+        } catch {
+          // A file part without a buildable download url is reported on the event instead of failing the response.
+          errorMessage ??= `Unable to create file download url.`;
+        }
       }
     }
 
