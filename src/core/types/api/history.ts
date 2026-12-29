@@ -191,7 +191,8 @@ type BaseFetchedMessage = {
   meta?: Payload;
 
   /**
-   * Message decryption error (if attempt has been done).
+   * Message processing error: the payload could not be decrypted or the file download url could not be
+   * created.
    */
   error?: string;
 };
