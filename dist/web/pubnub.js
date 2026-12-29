@@ -6585,11 +6585,17 @@
 	            else {
 	                event.message = file.message;
 	                if (file.file) {
-	                    event.file = {
-	                        id: file.file.id,
-	                        name: file.file.name,
-	                        url: this.parameters.getFileUrl({ id: file.file.id, name: file.file.name, channel }),
-	                    };
+	                    try {
+	                        event.file = {
+	                            id: file.file.id,
+	                            name: file.file.name,
+	                            url: this.parameters.getFileUrl({ id: file.file.id, name: file.file.name, channel }),
+	                        };
+	                    }
+	                    catch (_a) {
+	                        // A file part without a buildable download url is reported on the event instead of failing the response.
+	                        errorMessage !== null && errorMessage !== void 0 ? errorMessage : (errorMessage = `Unable to create file download url.`);
+	                    }
 	                }
 	            }
 	            if (envelope.cmt)
