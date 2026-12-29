@@ -304,8 +304,8 @@ Provisioning creates only what `provision/datasync-classes.json` lists, on the d
 
 Facts for provisioning (`provision/provision-datasync.ts`):
 
-- It never deletes a class. It fails on a relationship class whose cardinality or entity sides differ, because those fields are immutable. Only a person may delete and recreate it.
-- It replaces mutable fields of a class that drifted (PUT) and creates a missing class (POST). `--check` writes nothing and exits with 1 on any difference.
+- It never deletes a class. Property additions/removals, fixed property attributes, relationship cardinality and entity sides are immutable within a version. Such drift is blocked with a diff; create a new class version and update fixture references.
+- It updates projection assignments, descriptions and entity TTL (PUT) and creates a missing class (POST). `--check` writes nothing and exits with 1 on any difference.
 - It reads only classes it lists. It never touches the `JS*` classes.
 - The per-class event switch ("Select entities to sync") has no Admin API endpoint. You set it by hand in the Admin Portal, DataSync tab.
 
@@ -340,6 +340,11 @@ Both Admin API calls send the raw key in the `Authorization` header (no `Bearer`
 | `provision:check` and `provision`, reads | `GET /v2/datasync/subkeys/{subscribeKey}/entity-classes` and `.../relationship-classes` | a DataSync permission row, keyset level, for the docs datasync keyset (the 403 hint says "Read & write") | `provision/provision-datasync.ts` |
 | `provision` only, creates | `POST /v2/datasync/subkeys/{subscribeKey}/{entity-classes or relationship-classes}/{name}/versions/{version}` | DataSync, keyset level, write | same |
 | `provision` only, updates | `PUT` on the same URL | DataSync, keyset level, write | same |
+
+Provisioning blocks property additions/removals and changes to `name`, `path`, `valueKind`,
+`filtering`, or `isNullable` on an existing class version. Create a new version and update
+`provision/datasync-classes.json` and the affected fixture references for schema changes.
+Projection assignments, descriptions, and entity TTL remain updatable through PUT.
 
 What the key does in CI:
 

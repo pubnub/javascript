@@ -12,8 +12,8 @@ import { describeRoles, env as currentEnv, redact, type Env } from '../support/e
  * classes).
  *
  * Rules:
- * - Never deletes a class. A class whose immutable fields differ (relationship cardinality or entity sides) fails with the
- *   diff, because only a person may recreate it.
+ * - Never deletes a class. Property additions/removals or fixed schema changes, relationship cardinality and entity-side
+ *   changes are blocked with a diff. Schema changes require a new class version.
  * - Idempotent. A second run reports every class as unchanged and writes nothing.
  * - Touches only the classes in datasync-classes.json. Classes other tests use on a shared keyset (for example the `JS*`
  *   classes of test/integration/live/support/datasync-live-helpers.ts) are never read for changes and never written.
@@ -132,6 +132,15 @@ function differences(actual: Json | undefined, desired: Json, where: string): st
 
 function listOf(json: Obj): Obj[] {
   return Array.isArray(json.data) ? (json.data as Obj[]) : [];
+}
+
+/** Only projection assignments may change inside an existing version's property list. */
+function immutableDifferences(diff: string[]): string[] {
+  return diff.filter(
+    (line) =>
+      /^(cardinality|entityA|entityB)/.test(line) ||
+      (line.startsWith('properties') && !/^properties\[[^\]]+\]\.projections(?:\[|:|\.)/.test(line)),
+  );
 }
 
 function entityBody(d: Obj): Obj {
@@ -279,12 +288,13 @@ export async function provisionDataSync(env: Env, options: { check: boolean }): 
       });
     else {
       const diff = differences(live as Json, comparable as Json, '');
+      const immutable = immutableDifferences(diff);
       actions.push({
         kind: 'entity',
-        op: diff.length ? 'replace' : 'unchanged',
+        op: immutable.length ? 'blocked' : diff.length ? 'replace' : 'unchanged',
         name: String(d.name),
         version: Number(d.version),
-        diff,
+        diff: immutable.length ? immutable : diff,
         body: entityBody(d),
       });
     }
@@ -305,7 +315,7 @@ export async function provisionDataSync(env: Env, options: { check: boolean }): 
       });
     else {
       const diff = differences(live as Json, comparable as Json, '');
-      const immutable = diff.filter((line) => /^(cardinality|entityA|entityB)/.test(line));
+      const immutable = immutableDifferences(diff);
       if (immutable.length)
         actions.push({
           kind: 'relationship',
@@ -333,7 +343,7 @@ export async function provisionDataSync(env: Env, options: { check: boolean }): 
   }
   for (const a of actions.filter((x) => x.op === 'blocked')) {
     problems.push(
-      `${a.kind} class ${a.name} v${a.version} differs in an immutable field (${a.diff.join('; ')}). Only a person may delete and recreate it.`,
+      `${a.kind} class ${a.name} v${a.version} differs in an immutable field (${a.diff.join('; ')}). Create a new class version and update the fixture references.`,
     );
   }
 
