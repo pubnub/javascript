@@ -326,9 +326,6 @@
     }
   },
   "src/core/endpoints/fetch_messages.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 2
-    },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
     }
@@ -410,9 +407,6 @@
     }
   },
   "src/core/endpoints/subscribe.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 2
     },

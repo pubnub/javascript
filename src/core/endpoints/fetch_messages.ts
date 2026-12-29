@@ -254,10 +254,9 @@ export class FetchMessagesRequest extends AbstractRequest<History.FetchMessagesR
     );
     channelNames.forEach((channel, index) => (channels[channel] = channelsMessages[index]));
 
-    if (serviceResponse.more)
-      return { channels, more: serviceResponse.more } as History.FetchMessagesWithActionsResponse;
+    if (serviceResponse.more) return { channels, more: serviceResponse.more };
 
-    return { channels } as History.FetchMessagesResponse;
+    return { channels };
   }
 
   protected get path(): string {

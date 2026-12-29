@@ -1214,7 +1214,7 @@ export class BaseSubscribeRequest extends AbstractRequest<Subscription.Subscript
       : metadata.type;
     const parsedVersion = metadata.classVersion !== undefined ? Number.parseInt(`${metadata.classVersion}`, 10) : NaN;
     const classVersion = Number.isNaN(parsedVersion) ? undefined : parsedVersion;
-    const raw = (payload.data ?? {}) as Record<string, unknown>;
+    const raw = payload.data ?? {};
 
     // Class identity is reported once, on the event, so it is shared by every event shape.
     const common = {
