@@ -5397,11 +5397,15 @@
 	    /**
 	     * Prepare request query parameters for signature.
 	     *
+	     * The `signature` key is never part of the signed text: a retried request is the same object, so its query
+	     * still holds the signature of the previous attempt when it is signed again.
+	     *
 	     * @param query - Key / value pair of the request query parameters.
 	     * @private
 	     */
 	    queryParameters(query) {
 	        return Object.keys(query)
+	            .filter((key) => key !== 'signature')
 	            .sort()
 	            .map((key) => {
 	            const queryValue = query[key];
@@ -6512,7 +6516,7 @@
 	            : metadata.type;
 	        const parsedVersion = metadata.classVersion !== undefined ? Number.parseInt(`${metadata.classVersion}`, 10) : NaN;
 	        const classVersion = Number.isNaN(parsedVersion) ? undefined : parsedVersion;
-	        const raw = ((_a = payload.data) !== null && _a !== void 0 ? _a : {});
+	        const raw = (_a = payload.data) !== null && _a !== void 0 ? _a : {};
 	        // Class identity is reported once, on the event, so it is shared by every event shape.
 	        const common = {
 	            version: payload.version,
@@ -6585,11 +6589,17 @@
 	            else {
 	                event.message = file.message;
 	                if (file.file) {
-	                    event.file = {
-	                        id: file.file.id,
-	                        name: file.file.name,
-	                        url: this.parameters.getFileUrl({ id: file.file.id, name: file.file.name, channel }),
-	                    };
+	                    try {
+	                        event.file = {
+	                            id: file.file.id,
+	                            name: file.file.name,
+	                            url: this.parameters.getFileUrl({ id: file.file.id, name: file.file.name, channel }),
+	                        };
+	                    }
+	                    catch (_a) {
+	                        // A file part without a buildable download url is reported on the event instead of failing the response.
+	                        errorMessage !== null && errorMessage !== void 0 ? errorMessage : (errorMessage = `Unable to create file download url.`);
+	                    }
 	                }
 	            }
 	            if (envelope.cmt)
@@ -12179,7 +12189,7 @@
 	        return __awaiter(this, void 0, void 0, function* () {
 	            const { crypto, logVerbosity } = this.parameters;
 	            if (!crypto || typeof payload.message !== 'string')
-	                return { payload: payload.message };
+	                return this.withFileUrl(channel, payload.message, payload.message_type);
 	            let decryptedPayload;
 	            let error;
 	            try {
@@ -12195,22 +12205,34 @@
 	                decryptedPayload = payload.message;
 	                error = `Error while decrypting message content: ${err.message}`;
 	            }
-	            if (!error &&
-	                decryptedPayload &&
-	                payload.message_type == PubNubMessageType.Files &&
-	                typeof decryptedPayload === 'object' &&
-	                this.isFileMessage(decryptedPayload)) {
-	                const fileMessage = decryptedPayload;
-	                return {
-	                    payload: {
-	                        message: fileMessage.message,
-	                        file: Object.assign(Object.assign({}, fileMessage.file), { url: this.parameters.getFileUrl({ channel, id: fileMessage.file.id, name: fileMessage.file.name }) }),
-	                    },
-	                    error,
-	                };
-	            }
-	            return { payload: decryptedPayload, error };
+	            const processed = this.withFileUrl(channel, decryptedPayload, payload.message_type);
+	            // Decryption error takes precedence (payload which failed to decrypt is never treated as a file message).
+	            return { payload: processed.payload, error: error !== null && error !== void 0 ? error : processed.error };
 	        });
+	    }
+	    /**
+	     * Add file download Url to the file message.
+	     *
+	     * @param channel - Channel from which message has been fetched.
+	     * @param message - Plain or decrypted message payload.
+	     * @param messageType - PubNub-defined message type.
+	     *
+	     * @returns File message with download Url, or unchanged `message` if it isn't a file message or the Url can't be
+	     * created (in the latter case with `error`).
+	     */
+	    withFileUrl(channel, message, messageType) {
+	        if (messageType !== PubNubMessageType.Files || !this.isFileMessage(message))
+	            return { payload: message };
+	        const { id, name } = message.file;
+	        try {
+	            return {
+	                payload: Object.assign(Object.assign({}, message), { file: Object.assign(Object.assign({}, message.file), { url: this.parameters.getFileUrl({ channel, id, name }) }) }),
+	            };
+	        }
+	        catch (_a) {
+	            // A file part without a buildable download url is reported on the item instead of failing the whole page.
+	            return { payload: message, error: `Unable to create file download url.` };
+	        }
 	    }
 	    /**
 	     * Check whether `payload` potentially represents file message.
@@ -12220,7 +12242,8 @@
 	     * @returns `true` if payload can be {@link History#FileMessage|FileMessage}.
 	     */
 	    isFileMessage(payload) {
-	        return payload.file !== undefined;
+	        const file = payload === null || payload === void 0 ? void 0 : payload.file;
+	        return typeof file === 'object' && file !== null;
 	    }
 	}
 

@@ -254,10 +254,9 @@ export class FetchMessagesRequest extends AbstractRequest<History.FetchMessagesR
     );
     channelNames.forEach((channel, index) => (channels[channel] = channelsMessages[index]));
 
-    if (serviceResponse.more)
-      return { channels, more: serviceResponse.more } as History.FetchMessagesWithActionsResponse;
+    if (serviceResponse.more) return { channels, more: serviceResponse.more };
 
-    return { channels } as History.FetchMessagesResponse;
+    return { channels };
   }
 
   protected get path(): string {
@@ -313,7 +312,8 @@ export class FetchMessagesRequest extends AbstractRequest<History.FetchMessagesR
     error?: string;
   }> {
     const { crypto, logVerbosity } = this.parameters;
-    if (!crypto || typeof payload.message !== 'string') return { payload: payload.message };
+    if (!crypto || typeof payload.message !== 'string')
+      return this.withFileUrl(channel, payload.message, payload.message_type);
 
     let decryptedPayload: History.FetchedMessage['message'];
     let error: string | undefined;
@@ -330,27 +330,41 @@ export class FetchMessagesRequest extends AbstractRequest<History.FetchMessagesR
       error = `Error while decrypting message content: ${(err as Error).message}`;
     }
 
-    if (
-      !error &&
-      decryptedPayload &&
-      payload.message_type == History.PubNubMessageType.Files &&
-      typeof decryptedPayload === 'object' &&
-      this.isFileMessage(decryptedPayload)
-    ) {
-      const fileMessage = decryptedPayload;
-      return {
-        payload: {
-          message: fileMessage.message,
-          file: {
-            ...fileMessage.file,
-            url: this.parameters.getFileUrl({ channel, id: fileMessage.file.id, name: fileMessage.file.name }),
-          },
-        },
-        error,
-      };
-    }
+    const processed = this.withFileUrl(channel, decryptedPayload, payload.message_type);
 
-    return { payload: decryptedPayload, error };
+    // Decryption error takes precedence (payload which failed to decrypt is never treated as a file message).
+    return { payload: processed.payload, error: error ?? processed.error };
+  }
+
+  /**
+   * Add file download Url to the file message.
+   *
+   * @param channel - Channel from which message has been fetched.
+   * @param message - Plain or decrypted message payload.
+   * @param messageType - PubNub-defined message type.
+   *
+   * @returns File message with download Url, or unchanged `message` if it isn't a file message or the Url can't be
+   * created (in the latter case with `error`).
+   */
+  private withFileUrl(
+    channel: string,
+    message: History.FetchedMessage['message'],
+    messageType?: History.PubNubMessageType | null,
+  ): { payload: History.FetchedMessage['message']; error?: string } {
+    // Url can't be generated when file sharing module disabled.
+    if (process.env.FILE_SHARING_MODULE === 'disabled') return { payload: message };
+    if (messageType !== History.PubNubMessageType.Files || !this.isFileMessage(message)) return { payload: message };
+
+    const { id, name } = message.file;
+
+    try {
+      return {
+        payload: { ...message, file: { ...message.file, url: this.parameters.getFileUrl({ channel, id, name }) } },
+      };
+    } catch {
+      // A file part without a buildable download url is reported on the item instead of failing the whole page.
+      return { payload: message, error: `Unable to create file download url.` };
+    }
   }
 
   /**
@@ -361,6 +375,7 @@ export class FetchMessagesRequest extends AbstractRequest<History.FetchMessagesR
    * @returns `true` if payload can be {@link History#FileMessage|FileMessage}.
    */
   private isFileMessage(payload: History.FetchedMessage['message']): payload is History.FileMessage['message'] {
-    return (payload as History.FileMessage['message']).file !== undefined;
+    const file = (payload as Partial<History.FileMessage['message']> | null)?.file;
+    return typeof file === 'object' && file !== null;
   }
 }

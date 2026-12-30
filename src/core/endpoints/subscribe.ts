@@ -1214,7 +1214,7 @@ export class BaseSubscribeRequest extends AbstractRequest<Subscription.Subscript
       : metadata.type;
     const parsedVersion = metadata.classVersion !== undefined ? Number.parseInt(`${metadata.classVersion}`, 10) : NaN;
     const classVersion = Number.isNaN(parsedVersion) ? undefined : parsedVersion;
-    const raw = (payload.data ?? {}) as Record<string, unknown>;
+    const raw = payload.data ?? {};
 
     // Class identity is reported once, on the event, so it is shared by every event shape.
     const common = {
@@ -1287,11 +1287,16 @@ export class BaseSubscribeRequest extends AbstractRequest<Subscription.Subscript
     else {
       event.message = file.message;
       if (file.file) {
-        event.file = {
-          id: file.file.id,
-          name: file.file.name,
-          url: this.parameters.getFileUrl({ id: file.file.id, name: file.file.name, channel }),
-        };
+        try {
+          event.file = {
+            id: file.file.id,
+            name: file.file.name,
+            url: this.parameters.getFileUrl({ id: file.file.id, name: file.file.name, channel }),
+          };
+        } catch {
+          // A file part without a buildable download url is reported on the event instead of failing the response.
+          errorMessage ??= `Unable to create file download url.`;
+        }
       }
     }
 

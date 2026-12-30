@@ -567,6 +567,208 @@ describe('fetch messages endpoints', () => {
     });
   });
 
+  describe('file message download URL', () => {
+    const file = { id: 'file-id', name: 'file-name', 'mime-type': 'image/png', size: 1024 };
+    const fileMessage = { message: 'Hello', file };
+    let fileSharingModule: string | undefined;
+
+    beforeEach(() => {
+      nock.disableNetConnect();
+      fileSharingModule = process.env.FILE_SHARING_MODULE;
+    });
+
+    afterEach(() => {
+      if (fileSharingModule === undefined) delete process.env.FILE_SHARING_MODULE;
+      else process.env.FILE_SHARING_MODULE = fileSharingModule;
+    });
+
+    const mockHistory = (message: unknown, messageType: number | null = 4) =>
+      utils
+        .createNock()
+        .get(`/v3/history/sub-key/${subscribeKey}/channel/ch1`)
+        .query(true)
+        .reply(
+          200,
+          { channels: { ch1: [{ message, timetoken: '16048329933709932', message_type: messageType, uuid: 'id' }] } },
+          { 'content-type': 'text/javascript' },
+        );
+
+    const fetchMessage = async () => (await pubnub.fetchMessages({ channels: ['ch1'] })).channels.ch1[0];
+    const fileUrl = () => pubnub.getFileUrl({ channel: 'ch1', id: file.id, name: file.name });
+
+    it('adds URL when crypto module not configured', async () => {
+      mockHistory(fileMessage);
+
+      const { message } = await fetchMessage();
+      assert.deepEqual(message, { message: 'Hello', file: { ...file, url: fileUrl() } });
+    });
+
+    it('adds URL when crypto module not configured and callback used', (done) => {
+      mockHistory(fileMessage);
+
+      pubnub.fetchMessages({ channels: ['ch1'] }, (status, response) => {
+        try {
+          assert.equal(status.error, false);
+          assert(response !== null);
+          const { message } = response.channels.ch1[0];
+          assert.deepEqual(message, { message: 'Hello', file: { ...file, url: fileUrl() } });
+          done();
+        } catch (error) {
+          done(error);
+        }
+      });
+    });
+
+    it('adds URL to unencrypted message when crypto module configured', async () => {
+      pubnub.setCipherKey('cipherKey');
+      mockHistory(fileMessage);
+
+      const fetched = await fetchMessage();
+      assert.deepEqual(fetched.message, { message: 'Hello', file: { ...file, url: fileUrl() } });
+      assert.equal(fetched.error, undefined);
+    });
+
+    it('adds URL to encrypted message', async () => {
+      pubnub.setCipherKey('cipherKey');
+      mockHistory(await pubnub.encrypt(JSON.stringify(fileMessage)));
+
+      const { message } = await fetchMessage();
+      assert.deepEqual(message, { message: 'Hello', file: { ...file, url: fileUrl() } });
+    });
+
+    it('keeps payload which is not a file message', async () => {
+      const cases: [unknown, number | null][] = [
+        [fileMessage, null],
+        [{ text: 'hello' }, 4],
+        [{ message: 'Hello', file: null }, 4],
+        ['hello', 4],
+        [null, 4],
+      ];
+
+      for (const [payload, messageType] of cases) {
+        mockHistory(payload, messageType);
+        const { message } = await fetchMessage();
+        assert.deepEqual(message, payload);
+      }
+    });
+
+    it('keeps payload when FILE_SHARING_MODULE disabled', async () => {
+      process.env.FILE_SHARING_MODULE = 'disabled';
+      mockHistory(fileMessage);
+
+      const { message } = await fetchMessage();
+      assert.deepEqual(message, fileMessage);
+    });
+
+    describe('when the download URL cannot be created', () => {
+      const urlError = 'Unable to create file download url.';
+      // Publisher-controlled values which make percent-encoding throw.
+      const notStringifiable = { toString: 1 };
+      const unpairedSurrogate = '\ud800';
+      const withFile = (overrides: Record<string, unknown>) => ({ message: 'Hello', file: { ...file, ...overrides } });
+
+      const mockHistoryPage = (items: { message: unknown; messageType?: number | null }[]) =>
+        utils
+          .createNock()
+          .get(`/v3/history/sub-key/${subscribeKey}/channel/ch1`)
+          .query(true)
+          .reply(
+            200,
+            {
+              channels: {
+                ch1: items.map(({ message, messageType = 4 }, index) => ({
+                  message,
+                  timetoken: `1604832993370993${index}`,
+                  message_type: messageType,
+                  uuid: 'id',
+                })),
+              },
+            },
+            { 'content-type': 'text/javascript' },
+          );
+
+      const fetchPage = async () => (await pubnub.fetchMessages({ channels: ['ch1'] })).channels.ch1;
+
+      it('returns the whole page and reports the error on the item when file id is an object', async () => {
+        const badMessage = withFile({ id: notStringifiable });
+        mockHistoryPage([
+          { message: fileMessage },
+          { message: badMessage },
+          { message: { text: 'hello' }, messageType: null },
+        ]);
+
+        const [good, bad, plain] = await fetchPage();
+        assert.deepEqual(good.message, { message: 'Hello', file: { ...file, url: fileUrl() } });
+        assert.equal(good.error, undefined);
+        assert.deepEqual(bad.message, badMessage);
+        assert.equal(bad.error, urlError);
+        assert.deepEqual(plain.message, { text: 'hello' });
+        assert.equal(plain.error, undefined);
+      });
+
+      it('reports the error on the item when file name is an object', async () => {
+        const badMessage = withFile({ name: notStringifiable });
+        mockHistoryPage([{ message: badMessage }]);
+
+        const [bad] = await fetchPage();
+        assert.deepEqual(bad.message, badMessage);
+        assert.equal(bad.error, urlError);
+      });
+
+      it('reports the fixed error text when file id has an unpaired surrogate', async () => {
+        const badMessage = withFile({ id: unpairedSurrogate });
+        mockHistoryPage([{ message: badMessage }]);
+
+        const [bad] = await fetchPage();
+        assert.deepEqual(bad.message, badMessage);
+        assert.equal(bad.error, urlError);
+      });
+
+      it('returns the whole page and reports the error on the encrypted item', async () => {
+        pubnub.setCipherKey('cipherKey');
+        const badMessage = withFile({ id: notStringifiable });
+        mockHistoryPage([
+          { message: await pubnub.encrypt(JSON.stringify(fileMessage)) },
+          { message: await pubnub.encrypt(JSON.stringify(badMessage)) },
+        ]);
+
+        const [good, bad] = await fetchPage();
+        assert.deepEqual(good.message, { message: 'Hello', file: { ...file, url: fileUrl() } });
+        assert.equal(good.error, undefined);
+        assert.deepEqual(bad.message, badMessage);
+        assert.equal(bad.error, urlError);
+      });
+
+      it('reports the error on the item and not on the status when callback used', (done) => {
+        const badMessage = withFile({ id: notStringifiable });
+        mockHistoryPage([{ message: badMessage }]);
+
+        pubnub.fetchMessages({ channels: ['ch1'] }, (status, response) => {
+          try {
+            assert.equal(status.error, false);
+            assert(response !== null);
+            assert.deepEqual(response.channels.ch1[0].message, badMessage);
+            assert.equal(response.channels.ch1[0].error, urlError);
+            done();
+          } catch (error) {
+            done(error);
+          }
+        });
+      });
+
+      it('keeps adding URL without error when file id is null or missing', async () => {
+        const { id: _id, ...fileWithoutId } = file;
+        mockHistoryPage([{ message: withFile({ id: null }) }, { message: { message: 'Hello', file: fileWithoutId } }]);
+
+        const [nullId, missingId] = await fetchPage();
+        for (const item of [nullId, missingId]) {
+          assert.equal(typeof (item.message as { file: { url?: string } }).file.url, 'string');
+          assert.equal(item.error, undefined);
+        }
+      });
+    });
+  });
+
   it('handles various encryption failure scenarios', (done) => {
     nock.disableNetConnect();
     const scope = utils
