@@ -47,7 +47,11 @@ describe('signed request retry', () => {
 
   const JS_HEADERS = { 'content-type': 'text/javascript' };
   const OK = {
-    hereNow: (): Reply => [200, { status: 200, message: 'OK', uuids: [], occupancy: 0, service: 'Presence' }, JS_HEADERS],
+    hereNow: (): Reply => [
+      200,
+      { status: 200, message: 'OK', uuids: [], occupancy: 0, service: 'Presence' },
+      JS_HEADERS,
+    ],
     fetchMessages: (): Reply => [200, { status: 200, error: false, error_message: '', channels: {} }, JS_HEADERS],
     grantToken: (): Reply => [
       200,
