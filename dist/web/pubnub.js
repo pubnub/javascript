@@ -5397,11 +5397,15 @@
 	    /**
 	     * Prepare request query parameters for signature.
 	     *
+	     * The `signature` key is never part of the signed text: a retried request is the same object, so its query
+	     * still holds the signature of the previous attempt when it is signed again.
+	     *
 	     * @param query - Key / value pair of the request query parameters.
 	     * @private
 	     */
 	    queryParameters(query) {
 	        return Object.keys(query)
+	            .filter((key) => key !== 'signature')
 	            .sort()
 	            .map((key) => {
 	            const queryValue = query[key];
