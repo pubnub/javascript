@@ -408,6 +408,20 @@ describe('EventEngine', () => {
       expect(receivedMessages).to.deep.equal(['from the new long-poll']);
       expect(receivedStatuses).to.deep.equal([]);
     });
+
+    it('should accept a timetoken provided as a number', async () => {
+      const timetokenBefore = pubnub.subscriptionTimetoken!;
+      // The types allow only a string, but plain JavaScript apps can pass a number.
+      pubnub.reconnect({ timetoken: 16900000000000000 as unknown as string });
+      // Creating a subscription reads the timetoken which the engine has stored.
+      expect(() => pubnub.channel('other').subscription()).to.not.throw();
+      expect(pubnub.subscriptionTimetoken! >= timetokenBefore).to.equal(true);
+      await wait(300);
+
+      expect(polls[2]).to.deep.equal({ tt: '16900000000000000', tr: `${cursor.region}` });
+      expect(receivedMessages).to.deep.equal(['from the new long-poll']);
+      expect(receivedStatuses).to.deep.equal([]);
+    });
   });
 
   // TODO: retry with configuration
