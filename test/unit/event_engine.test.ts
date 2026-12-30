@@ -276,7 +276,9 @@ describe('EventEngine', () => {
 
     // Verify SubscriptionChanged event was emitted for the re-subscribe
     if (subscriptionChangedCount < 1) {
-      throw new Error(`Expected at least 1 SubscriptionChanged event from re-subscribe, but got ${subscriptionChangedCount}`);
+      throw new Error(
+        `Expected at least 1 SubscriptionChanged event from re-subscribe, but got ${subscriptionChangedCount}`,
+      );
     }
 
     // Verify we're still in RECEIVING state (long poll not aborted)
