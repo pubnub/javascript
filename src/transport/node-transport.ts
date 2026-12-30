@@ -202,6 +202,21 @@ export class NodeTransport implements Transport {
     if (this.activeRequests === 0) this.scheduleRelease();
   }
 
+  /**
+   * Make the next `GET` requests use new connections.
+   *
+   * Cancelling a request closes its HTTP/1.1 connection, but not the HTTP/2 session which it shares with other
+   * requests. Dispatchers used for `GET` requests are detached, and close as soon as their requests in flight settle.
+   *
+   * @internal
+   */
+  public renewConnections() {
+    const dispatchers = [this.keepAliveAgent, this.proxyAgent];
+    this.keepAliveAgent = undefined;
+    this.proxyAgent = undefined;
+    for (const dispatcher of dispatchers) if (dispatcher) void dispatcher.close().catch(() => {});
+  }
+
   makeSendable(req: TransportRequest): [Promise<TransportResponse>, CancellationController | undefined] {
     let controller: CancellationController | undefined = undefined;
     let abortController: AbortController | undefined;
@@ -382,12 +397,12 @@ export class NodeTransport implements Transport {
 
       this.logger.debug('NodeTransport', 'Releasing idle connections.');
 
+      this.renewConnections();
+
       // Detach first, so a later request lazily creates a new dispatcher, then close gracefully.
-      const dispatchers = [this.keepAliveAgent, this.sequentialAgent, this.proxyAgent];
-      this.keepAliveAgent = undefined;
+      const { sequentialAgent } = this;
       this.sequentialAgent = undefined;
-      this.proxyAgent = undefined;
-      for (const dispatcher of dispatchers) if (dispatcher) void dispatcher.close().catch(() => {});
+      if (sequentialAgent) void sequentialAgent.close().catch(() => {});
     }, 0);
     // Don't keep the event loop alive only to release connections.
     this.releaseTimer.unref?.();

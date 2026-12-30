@@ -1,3 +1,4 @@
+import { expect } from 'chai';
 import nock from 'nock';
 
 import StatusCategory from '../../src/core/constants/categories';
@@ -274,7 +275,9 @@ describe('EventEngine', () => {
 
     // Verify SubscriptionChanged event was emitted for the re-subscribe
     if (subscriptionChangedCount < 1) {
-      throw new Error(`Expected at least 1 SubscriptionChanged event from re-subscribe, but got ${subscriptionChangedCount}`);
+      throw new Error(
+        `Expected at least 1 SubscriptionChanged event from re-subscribe, but got ${subscriptionChangedCount}`,
+      );
     }
 
     // Verify we're still in RECEIVING state (long poll not aborted)
@@ -338,6 +341,89 @@ describe('EventEngine', () => {
     // Clean up
     pubnub.unsubscribe({ channels: ['ch1', 'ch2'] });
     await forState('UNSUBSCRIBED', 1000);
+  });
+
+  describe('reconnect while receiving', () => {
+    const cursor = { timetoken: '17000000000000000', region: 7 };
+    let polls: { tt: string | null; tr: string | null }[];
+    let receivedMessages: unknown[];
+
+    /** Mock one subscribe response. The first is the handshake, the others are long-polls, in the order of requests. */
+    const mockSubscribe = (delay: number, timetoken: string, message?: string) =>
+      utils
+        .createNock()
+        .get('/v2/subscribe/demo/test/0')
+        .query(true)
+        .delay(delay)
+        .reply(200, (uri) => {
+          const query = new URL(uri, 'https://ps.pndsn.com').searchParams;
+          polls.push({ tt: query.get('tt'), tr: query.get('tr') });
+          const m = message ? [{ a: '3', f: 0, p: { t: timetoken, r: 7 }, k: 'demo', c: 'test', d: message }] : [];
+          return { t: { t: timetoken, r: cursor.region }, m };
+        });
+
+    const wait = (delay: number) => new Promise((resolve) => setTimeout(resolve, delay));
+
+    beforeEach(async () => {
+      polls = [];
+      receivedMessages = [];
+      utils.createNock().get('/v2/presence/sub-key/demo/channel/test/heartbeat').query(true).times(2).reply(200, {});
+
+      pubnub.addListener({
+        status: (statusEvent) => receivedStatuses.push(statusEvent),
+        message: ({ message }) => receivedMessages.push(message),
+      });
+
+      mockSubscribe(0, cursor.timetoken);
+      mockSubscribe(150, '17000000000000001', 'from the replaced long-poll');
+      mockSubscribe(0, '17000000000000002', 'from the new long-poll');
+      mockSubscribe(1000, '17000000000000003');
+
+      pubnub.subscribe({ channels: ['test'] });
+      await forState('RECEIVING', 1000);
+      // Let the long-poll request leave the client.
+      await wait(20);
+      expect(polls).to.have.lengthOf(2);
+      receivedStatuses = [];
+    });
+
+    it('should replace the long-poll with a new one from the same cursor', async () => {
+      const timetokenBefore = pubnub.subscriptionTimetoken!;
+      pubnub.reconnect();
+      // Entities created now use it to skip messages published before they were created.
+      expect(pubnub.subscriptionTimetoken! >= timetokenBefore).to.equal(true);
+      await wait(300);
+
+      expect(polls[2]).to.deep.equal({ tt: cursor.timetoken, tr: `${cursor.region}` });
+      expect(receivedMessages).to.deep.equal(['from the new long-poll']);
+      expect(receivedStatuses).to.deep.equal([]);
+    });
+
+    it('should start the new long-poll from the provided cursor', async () => {
+      const timetokenBefore = pubnub.subscriptionTimetoken!;
+      pubnub.reconnect({ timetoken: '16900000000000000', region: 3 });
+      // Entities created now use it to skip messages published before they were created.
+      expect(pubnub.subscriptionTimetoken! >= timetokenBefore).to.equal(true);
+      await wait(300);
+
+      expect(polls[2]).to.deep.equal({ tt: '16900000000000000', tr: '3' });
+      expect(receivedMessages).to.deep.equal(['from the new long-poll']);
+      expect(receivedStatuses).to.deep.equal([]);
+    });
+
+    it('should accept a timetoken provided as a number', async () => {
+      const timetokenBefore = pubnub.subscriptionTimetoken!;
+      // The types allow only a string, but plain JavaScript apps can pass a number.
+      pubnub.reconnect({ timetoken: 16900000000000000 as unknown as string });
+      // Creating a subscription reads the timetoken which the engine has stored.
+      expect(() => pubnub.channel('other').subscription()).to.not.throw();
+      expect(pubnub.subscriptionTimetoken! >= timetokenBefore).to.equal(true);
+      await wait(300);
+
+      expect(polls[2]).to.deep.equal({ tt: '16900000000000000', tr: `${cursor.region}` });
+      expect(receivedMessages).to.deep.equal(['from the new long-poll']);
+      expect(receivedStatuses).to.deep.equal([]);
+    });
   });
 
   // TODO: retry with configuration

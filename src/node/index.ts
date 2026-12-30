@@ -144,6 +144,7 @@ class PubNub extends PubNubCore<string | ArrayBuffer | Buffer | Readable, PubNub
     });
 
     this.nodeTransport = transport;
+    this.onConnectionsRenew = () => transport.renewConnections();
   }
 
   /**

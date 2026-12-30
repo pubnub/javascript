@@ -509,6 +509,9 @@ declare class PubNubCore<
   /**
    * Restore connection to the real-time events stream.
    *
+   * When the client is already connected, the subscribe long-poll in progress is replaced with a new one, which
+   * continues from the current timetoken or from the provided one.
+   *
    * @param parameters - Reconnection catch-up configuration. **Note:** available only with the enabled event engine.
    */
   reconnect(parameters?: { timetoken?: string; region?: number }): void;

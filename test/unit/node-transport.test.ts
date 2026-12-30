@@ -404,6 +404,33 @@ describe('NodeTransport (undici)', () => {
       }
     });
 
+    it('renews connections used by GET requests at once and keeps the others', () => {
+      const transport = makeTransport();
+      const getAgent = internals(transport).dispatcherForTransportRequest(TransportMethod.GET);
+      const postAgent = internals(transport).dispatcherForTransportRequest(TransportMethod.POST);
+      const closeGet = sinon.stub(getAgent, 'close').resolves();
+      const closePost = sinon.stub(postAgent, 'close').resolves();
+
+      transport.renewConnections();
+
+      expect(closeGet.calledOnce).to.equal(true);
+      expect(closePost.called).to.equal(false);
+      expect(internals(transport).dispatcherForTransportRequest(TransportMethod.GET)).to.not.equal(getAgent);
+      expect(internals(transport).dispatcherForTransportRequest(TransportMethod.POST)).to.equal(postAgent);
+    });
+
+    it('renews connections to the proxy', () => {
+      const transport = makeTransport();
+      transport.setProxy({ hostname: 'localhost', port: 8080 });
+      const agent = internals(transport).dispatcherForTransportRequest(TransportMethod.GET);
+      const close = sinon.stub(agent, 'close').resolves();
+
+      transport.renewConnections();
+
+      expect(close.calledOnce).to.equal(true);
+      expect(internals(transport).dispatcherForTransportRequest(TransportMethod.GET)).to.not.equal(agent);
+    });
+
     it('uses the keep-alive timeout for idle connections, or undici default without keep-alive', () => {
       expect(internals(makeTransport()).idleConnectionTimeout()).to.equal(4000);
       expect(internals(makeTransport(true)).idleConnectionTimeout()).to.equal(30000);
@@ -483,6 +510,43 @@ describe('NodeTransport (undici)', () => {
         expect(client.pipelining).to.equal(0);
         expect(keepAliveClient.pipelining).to.equal(1);
       });
+    });
+
+    it('renews transport connections when the Node client reconnects while receiving', async () => {
+      nock(ORIGIN)
+        .get('/v2/subscribe/demo/test/0')
+        .query(true)
+        .reply(200, { t: { t: '17000000000000000', r: 1 }, m: [] });
+      nock(ORIGIN).get('/v2/subscribe/demo/test/0').query(true).times(2).delay(1000).reply(200, {});
+      nock(ORIGIN).get('/v2/presence/sub-key/demo/channel/test/heartbeat').query(true).times(2).reply(200, {});
+      const pubnub = new PubNub({
+        subscribeKey: 'demo',
+        publishKey: 'demo',
+        userId: 'transport-test',
+        origin: 'ps.pndsn.com',
+      });
+      const { nodeTransport } = pubnub as unknown as { nodeTransport: NodeTransport };
+      const renew = sinon.spy(nodeTransport, 'renewConnections');
+
+      try {
+        pubnub.reconnect();
+        expect(renew.called, 'without a long-poll to replace').to.equal(false);
+
+        const connected = new Promise<void>((resolve) => pubnub.addListener({ status: () => resolve() }));
+        pubnub.subscribe({ channels: ['test'] });
+        await connected;
+        await nextMacrotask();
+        const agent = internals(nodeTransport).keepAliveAgent;
+
+        pubnub.reconnect();
+        await nextMacrotask();
+
+        expect(renew.calledOnce).to.equal(true);
+        // The new long-poll has been sent through a dispatcher which didn't exist when the replaced one was sent.
+        expect(internals(nodeTransport).keepAliveAgent).to.not.be.oneOf([undefined, agent]);
+      } finally {
+        pubnub.destroy(true);
+      }
     });
 
     it('releases transport connections when the Node client is destroyed', () => {

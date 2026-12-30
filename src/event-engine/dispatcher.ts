@@ -28,6 +28,10 @@ export type Dependencies = {
   leaveAll?: (parameters: { channels?: string[]; groups?: string[]; isOffline?: boolean }) => void;
   presenceReconnect?: (parameters: { channels?: string[]; groups?: string[] }) => void;
   presenceDisconnect?: (parameters: { channels?: string[]; groups?: string[]; isOffline?: boolean }) => void;
+  /**
+   * Make the next requests use new connections (if the platform lets the client control them).
+   */
+  renewConnections?: () => void;
   presenceState: Record<string, Payload>;
   config: PrivateClientConfiguration;
 

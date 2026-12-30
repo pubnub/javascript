@@ -5,7 +5,15 @@
  */
 
 import { emitMessages, emitStatus, receiveMessages } from '../effects';
-import { disconnect, receiveFailure, receiveSuccess, restore, subscriptionChange, unsubscribeAll } from '../events';
+import {
+  disconnect,
+  receiveFailure,
+  receiveSuccess,
+  reconnect,
+  restore,
+  subscriptionChange,
+  unsubscribeAll,
+} from '../events';
 import categoryConstants from '../../core/constants/categories';
 import { PubNubAPIError } from '../../errors/pubnub-api-error';
 import RequestOperation from '../../core/constants/operations';
@@ -132,6 +140,24 @@ ReceivingState.on(disconnect.type, (context, event) => {
       }),
     ]);
   }
+});
+
+// Replace the long-poll in progress with a new one. Real-time updates are still being received, so there is no status
+// change to announce.
+ReceivingState.on(reconnect.type, (context, { payload }) => {
+  // Empty when the current timetoken should be kept. JavaScript apps may provide a number.
+  const timetoken = payload.cursor.timetoken ? `${payload.cursor.timetoken}` : '';
+
+  return ReceivingState.with({
+    channels: context.channels,
+    groups: context.groups,
+    cursor: {
+      timetoken: timetoken || context.cursor.timetoken,
+      region: payload.cursor.region || context.cursor.region,
+    },
+    referenceTimetoken: referenceSubscribeTimetoken(context.cursor.timetoken, timetoken, context.referenceTimetoken),
+    onDemand: true,
+  });
 });
 
 ReceivingState.on(unsubscribeAll.type, (_) =>

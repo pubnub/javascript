@@ -190,6 +190,10 @@ export class EventEngine {
     const channelGroups = this.getSubscribedChannelGroups();
     const channels = this.getSubscribedChannels();
 
+    // The connection of the long-poll which is about to be replaced may be dead, so the new one shouldn't reuse it.
+    if (this.engine.currentState?.label === ReceivingState.label && this.dependencies.renewConnections)
+      this.dependencies.renewConnections();
+
     this.engine.transition(events.reconnect(timetoken, region));
 
     if (this.dependencies.presenceReconnect) this.dependencies.presenceReconnect({ channels, groups: channelGroups });

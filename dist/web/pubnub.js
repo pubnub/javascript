@@ -9469,6 +9469,22 @@
 	        ]);
 	    }
 	});
+	// Replace the long-poll in progress with a new one. Real-time updates are still being received, so there is no status
+	// change to announce.
+	ReceivingState.on(reconnect.type, (context, { payload }) => {
+	    // Empty when the current timetoken should be kept. JavaScript apps may provide a number.
+	    const timetoken = payload.cursor.timetoken ? `${payload.cursor.timetoken}` : '';
+	    return ReceivingState.with({
+	        channels: context.channels,
+	        groups: context.groups,
+	        cursor: {
+	            timetoken: timetoken || context.cursor.timetoken,
+	            region: payload.cursor.region || context.cursor.region,
+	        },
+	        referenceTimetoken: referenceSubscribeTimetoken(context.cursor.timetoken, timetoken, context.referenceTimetoken),
+	        onDemand: true,
+	    });
+	});
 	ReceivingState.on(unsubscribeAll.type, (_) => UnsubscribedState.with(undefined, [
 	    emitStatus({
 	        category: StatusCategory$1.PNDisconnectedCategory,
@@ -9755,8 +9771,12 @@
 	            this.dependencies.leaveAll({ channels, groups: channelGroups, isOffline });
 	    }
 	    reconnect({ timetoken, region }) {
+	        var _a;
 	        const channelGroups = this.getSubscribedChannelGroups();
 	        const channels = this.getSubscribedChannels();
+	        // The connection of the long-poll which is about to be replaced may be dead, so the new one shouldn't reuse it.
+	        if (((_a = this.engine.currentState) === null || _a === void 0 ? void 0 : _a.label) === ReceivingState.label && this.dependencies.renewConnections)
+	            this.dependencies.renewConnections();
 	        this.engine.transition(reconnect(timetoken, region));
 	        if (this.dependencies.presenceReconnect)
 	            this.dependencies.presenceReconnect({ channels, groups: channelGroups });
@@ -18473,6 +18493,10 @@
 	                            }));
 	                            this.presenceDisconnect(parameters);
 	                        },
+	                        renewConnections: () => {
+	                            if (this.onConnectionsRenew)
+	                                this.onConnectionsRenew();
+	                        },
 	                        presenceState: this.presenceState,
 	                        config: this._configuration,
 	                        emitMessages: (cursor, events) => {
@@ -19617,6 +19641,9 @@
 	    }
 	    /**
 	     * Restore connection to the real-time events stream.
+	     *
+	     * When the client is already connected, the subscribe long-poll in progress is replaced with a new one, which
+	     * continues from the current timetoken or from the provided one.
 	     *
 	     * @param parameters - Reconnection catch-up configuration. **Note:** available only with the enabled event engine.
 	     */
