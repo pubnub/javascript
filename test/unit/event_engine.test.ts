@@ -1,4 +1,6 @@
+import { expect } from 'chai';
 import nock from 'nock';
+import sinon from 'sinon';
 
 import StatusCategory from '../../src/core/constants/categories';
 import { Status, StatusEvent } from '../../src/core/types/api';
@@ -274,7 +276,9 @@ describe('EventEngine', () => {
 
     // Verify SubscriptionChanged event was emitted for the re-subscribe
     if (subscriptionChangedCount < 1) {
-      throw new Error(`Expected at least 1 SubscriptionChanged event from re-subscribe, but got ${subscriptionChangedCount}`);
+      throw new Error(
+        `Expected at least 1 SubscriptionChanged event from re-subscribe, but got ${subscriptionChangedCount}`,
+      );
     }
 
     // Verify we're still in RECEIVING state (long poll not aborted)
@@ -338,6 +342,100 @@ describe('EventEngine', () => {
     // Clean up
     pubnub.unsubscribe({ channels: ['ch1', 'ch2'] });
     await forState('UNSUBSCRIBED', 1000);
+  });
+
+  describe('subscription change while a long-poll response is being processed', () => {
+    const connectedAt = '17000000000000100';
+    let published: { channel: string; timetoken: string; message: string }[];
+    let receivedMessages: unknown[];
+    let whileProcessingResponse: (() => void) | undefined;
+    /** Resolves when a long-poll has nothing to deliver, so everything before it has been processed. */
+    let caughtUp: Promise<void>;
+
+    beforeEach(() => {
+      receivedMessages = [];
+
+      let resolveCaughtUp: () => void;
+      caughtUp = new Promise((resolve) => (resolveCaughtUp = resolve));
+
+      utils
+        .createNock()
+        .get(/^\/v2\/presence\/.*\/heartbeat$/)
+        .query(true)
+        .reply(200, {})
+        .persist();
+      // Respond like the service: with messages published on the requested channels after the requested timetoken.
+      utils
+        .createNock()
+        .get(/^\/v2\/subscribe\//)
+        .query(true)
+        .reply(200, (uri) => {
+          const url = new URL(uri, 'https://ps.pndsn.com');
+          const channels = url.pathname.split('/')[4].split(',');
+          const timetoken = url.searchParams.get('tt');
+          // Only the handshake has no timetoken.
+          if (!timetoken) return { t: { t: connectedAt, r: 1 }, m: [] };
+
+          const messages = published.filter((m) => channels.includes(m.channel) && m.timetoken > timetoken);
+          if (messages.length === 0) {
+            resolveCaughtUp();
+            return new Promise(() => {});
+          }
+
+          return {
+            t: { t: messages[messages.length - 1].timetoken, r: 1 },
+            m: messages.map((m) => ({
+              a: '3',
+              f: 0,
+              p: { t: m.timetoken, r: 1 },
+              k: 'demo',
+              c: m.channel,
+              d: m.message,
+            })),
+          };
+        })
+        .persist();
+
+      // Messages are decrypted after the response arrived and before the event engine learns about it.
+      const cryptoModule = PubNub.CryptoModule.aesCbcCryptoModule({ cipherKey: 'test' });
+      sinon.stub(cryptoModule, 'decrypt').callsFake((data) => {
+        const action = whileProcessingResponse;
+        whileProcessingResponse = undefined;
+        action?.();
+        return data;
+      });
+
+      pubnub.destroy(true);
+      pubnub = new PubNub({ subscribeKey: 'demo', publishKey: 'demo', userId: 'test-js', cryptoModule });
+      pubnub.addListener({ message: ({ message }) => receivedMessages.push(message) });
+    });
+
+    it('should catch up from the timetoken passed when subscribing', async () => {
+      published = [
+        { channel: 'test1', timetoken: '17000000000000050', message: 'missed' },
+        { channel: 'test', timetoken: '17000000000000200', message: 'being processed' },
+      ];
+      whileProcessingResponse = () =>
+        pubnub.channel('test1').subscription().subscribe({ timetoken: '17000000000000000' });
+
+      pubnub.subscribe({ channels: ['test'] });
+      await caughtUp;
+
+      expect(receivedMessages).to.deep.equal(['missed', 'being processed']);
+    });
+
+    it('should not lose or repeat messages when channels change', async () => {
+      published = [
+        { channel: 'test1', timetoken: '17000000000000150', message: 'on the added channel' },
+        { channel: 'test', timetoken: '17000000000000200', message: 'being processed' },
+      ];
+      whileProcessingResponse = () => pubnub.subscribe({ channels: ['test1'] });
+
+      pubnub.subscribe({ channels: ['test'] });
+      await caughtUp;
+
+      expect(receivedMessages).to.deep.equal(['on the added channel', 'being processed']);
+    });
   });
 
   // TODO: retry with configuration

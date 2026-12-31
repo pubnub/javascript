@@ -9605,6 +9605,10 @@
 	                    filterExpression: config.filterExpression,
 	                    onDemand: payload.onDemand,
 	                });
+	                // The long-poll may be cancelled while its response is being processed. The cursor of that response must not
+	                // replace the one from which the new long-poll started, which receives the skipped messages again.
+	                if (abortSignal.aborted)
+	                    return;
 	                engine.transition(receiveSuccess(result.cursor, result.messages));
 	            }
 	            catch (error) {
