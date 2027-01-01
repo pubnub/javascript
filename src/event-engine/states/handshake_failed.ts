@@ -31,7 +31,12 @@ HandshakeFailedState.on(subscriptionChange.type, (context, { payload }) => {
 });
 
 HandshakeFailedState.on(reconnect.type, (context, { payload }) =>
-  HandshakingState.with({ ...context, cursor: payload.cursor || context.cursor, onDemand: true }),
+  HandshakingState.with({
+    ...context,
+    // The timetoken is empty when the user didn't provide one.
+    cursor: payload.cursor.timetoken ? payload.cursor : context.cursor,
+    onDemand: true,
+  }),
 );
 
 HandshakeFailedState.on(restore.type, (context, { payload }) => {
