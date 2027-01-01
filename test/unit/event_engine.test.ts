@@ -1,3 +1,4 @@
+import { expect } from 'chai';
 import nock from 'nock';
 
 import StatusCategory from '../../src/core/constants/categories';
@@ -338,6 +339,132 @@ describe('EventEngine', () => {
     // Clean up
     pubnub.unsubscribe({ channels: ['ch1', 'ch2'] });
     await forState('UNSUBSCRIBED', 1000);
+  });
+
+  describe('reconnect after the first connection has failed', () => {
+    const savedTimetoken = '17000000000000000';
+    const latestTimetoken = '17999999999999999';
+    let requestedTimetokens: string[];
+    let longPollStarted: Promise<void>;
+
+    /** Fail the given number of subscribe requests. Then answer a handshake, and hold a long-poll. */
+    const mockSubscribe = (failures: number) => {
+      longPollStarted = new Promise((resolve) => {
+        utils
+          .createNock()
+          .persist()
+          .get(/^\/v2\/subscribe\/demo\//)
+          .query(true)
+          .reply((uri, _body, respond) => {
+            const timetoken = new URL(uri, 'https://ps.pndsn.com').searchParams.get('tt') ?? '0';
+            requestedTimetokens.push(timetoken);
+
+            if (requestedTimetokens.length <= failures) respond(null, [500, {}]);
+            else if (timetoken === '0') respond(null, [200, { t: { t: latestTimetoken, r: 1 }, m: [] }]);
+            else resolve();
+          });
+      });
+    };
+
+    /** Do what fails to connect, and wait until the client has reported it. */
+    const failToConnect = (connect: () => void) =>
+      new Promise<void>((resolve) => {
+        const listener = {
+          status: ({ category }: Status | StatusEvent) => {
+            if (category !== StatusCategory.PNConnectionErrorCategory) return;
+            pubnub.removeListener(listener);
+            resolve();
+          },
+        };
+        pubnub.addListener(listener);
+        connect();
+      });
+
+    beforeEach(() => {
+      requestedTimetokens = [];
+      utils
+        .createNock()
+        .persist()
+        .get(/^\/v2\/presence\/sub-key\/demo\//)
+        .query(true)
+        .reply(200, {});
+
+      pubnub.destroy(true);
+      pubnub = new PubNub({
+        subscribeKey: 'demo',
+        publishKey: 'demo',
+        userId: 'test-js',
+        enableEventEngine: true,
+        retryConfiguration: PubNub.NoneRetryPolicy(),
+      });
+      pubnub.addListener({ status: (statusEvent) => receivedStatuses.push(statusEvent) });
+    });
+
+    it('should catch up from the timetoken given to subscribe', async () => {
+      mockSubscribe(1);
+      await failToConnect(() => pubnub.subscribe({ channels: ['test'], timetoken: savedTimetoken }));
+
+      pubnub.reconnect();
+      await longPollStarted;
+
+      expect(requestedTimetokens).to.deep.equal(['0', '0', savedTimetoken]);
+      expect(receivedStatuses.map(({ category }) => category)).to.deep.equal([
+        StatusCategory.PNConnectionErrorCategory,
+        StatusCategory.PNConnectedCategory,
+      ]);
+    });
+
+    it('should keep the timetoken given to subscribe when only a region is provided', async () => {
+      mockSubscribe(1);
+      await failToConnect(() => pubnub.subscribe({ channels: ['test'], timetoken: savedTimetoken }));
+
+      pubnub.reconnect({ region: 5 });
+      await longPollStarted;
+
+      expect(requestedTimetokens).to.deep.equal(['0', '0', savedTimetoken]);
+    });
+
+    it('should keep the timetoken given to subscribe when reconnect fails too', async () => {
+      mockSubscribe(2);
+      await failToConnect(() => pubnub.subscribe({ channels: ['test'], timetoken: savedTimetoken }));
+      await failToConnect(() => pubnub.reconnect());
+
+      pubnub.reconnect();
+      await longPollStarted;
+
+      expect(requestedTimetokens).to.deep.equal(['0', '0', '0', savedTimetoken]);
+    });
+
+    it('should catch up from the timetoken given to reconnect', async () => {
+      const providedTimetoken = '17111111111111111';
+      mockSubscribe(1);
+      await failToConnect(() => pubnub.subscribe({ channels: ['test'], timetoken: savedTimetoken }));
+
+      pubnub.reconnect({ timetoken: providedTimetoken });
+      await longPollStarted;
+
+      expect(requestedTimetokens).to.deep.equal(['0', '0', providedTimetoken]);
+    });
+
+    it('should catch up from the timetoken given to subscribe when a channel is added instead', async () => {
+      mockSubscribe(1);
+      await failToConnect(() => pubnub.subscribe({ channels: ['test'], timetoken: savedTimetoken }));
+
+      pubnub.subscribe({ channels: ['test1'] });
+      await longPollStarted;
+
+      expect(requestedTimetokens).to.deep.equal(['0', '0', savedTimetoken]);
+    });
+
+    it('should start from the latest messages when no timetoken was given', async () => {
+      mockSubscribe(1);
+      await failToConnect(() => pubnub.subscribe({ channels: ['test'] }));
+
+      pubnub.reconnect();
+      await longPollStarted;
+
+      expect(requestedTimetokens).to.deep.equal(['0', '0', latestTimetoken]);
+    });
   });
 
   // TODO: retry with configuration
